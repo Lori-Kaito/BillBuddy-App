@@ -61,6 +61,9 @@ class GroupsActivity : AppCompatActivity() {
 
         binding.rvGroups.layoutManager = LinearLayoutManager(this)
         binding.rvGroups.adapter = adapter
+        binding.fabCreateGroup.setOnClickListener {
+            startActivity(Intent(this, AddGroupExpenseActivity::class.java))
+        }
     }
 
     private fun observeData() {

@@ -1,20 +1,19 @@
 package com.billbuddy.app
 
-import android.graphics.ImageDecoder
 import android.content.Intent
-import android.net.Uri
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.Bundle
-import android.provider.MediaStore
 import android.view.LayoutInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.widget.CheckBox
 import android.widget.ImageView
-import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -27,12 +26,6 @@ import java.io.File
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.*
-import android.widget.Toast
-import androidx.core.content.ContextCompat
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.app.Dialog
-import android.widget.Button
 
 class GroupDetailActivity : AppCompatActivity() {
 
@@ -42,6 +35,8 @@ class GroupDetailActivity : AppCompatActivity() {
     private lateinit var expenseAdapter: GroupExpenseAdapter
     private var groupId: Long = 0
     private var categories = listOf<Category>()
+    private var allExpenses = listOf<Expense>()
+    private var focusedExpense: Expense? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,8 +75,14 @@ class GroupDetailActivity : AppCompatActivity() {
             }
         )
 
-        // Initialize expense adapter without click functionality
-        expenseAdapter = GroupExpenseAdapter()
+        expenseAdapter = GroupExpenseAdapter(
+            onExpenseClick = { expense ->
+                viewModel.selectExpense(expense.id)
+            },
+            onExpenseLongClick = { expense ->
+                showDeleteExpenseConfirmation(expense)
+            }
+        )
 
         binding.rvMembers.layoutManager = LinearLayoutManager(this)
         binding.rvMembers.adapter = memberAdapter
@@ -89,12 +90,35 @@ class GroupDetailActivity : AppCompatActivity() {
         binding.rvExpenses.layoutManager = LinearLayoutManager(this)
         binding.rvExpenses.adapter = expenseAdapter
 
-        // Add member button click listener
+        binding.btnAddExpense.setOnClickListener {
+            val memberCount = viewModel.groupMembers.value?.size ?: 0
+            if (memberCount == 0) {
+                Toast.makeText(this, "Add at least one member before adding an expense", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val intent = Intent(this, AddGroupExpenseActivity::class.java)
+            intent.putExtra("group_id", groupId)
+            startActivity(intent)
+        }
+
         binding.btnAddMember.setOnClickListener {
             showAddMemberDialog()
         }
-        // Load categories
+
         loadCategories()
+    }
+
+    private fun showDeleteExpenseConfirmation(expense: Expense) {
+        val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Delete Expense")
+            .setMessage("Delete '${expense.title}' (${format.format(expense.amount)}) from this group?\n\nMember balances will be updated automatically.")
+            .setPositiveButton("Delete") { _, _ ->
+                viewModel.deleteGroupExpense(expense)
+                Toast.makeText(this, "'${expense.title}' deleted", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun loadCategories() {
@@ -104,11 +128,9 @@ class GroupDetailActivity : AppCompatActivity() {
         }
     }
 
-    // Show dialog to add member
     private fun showAddMemberDialog() {
         val currentMemberCount = viewModel.groupMembers.value?.size ?: 0
 
-        // Check if already at maximum
         if (currentMemberCount >= 50) {
             MaterialAlertDialogBuilder(this)
                 .setTitle("Maximum Members Reached")
@@ -153,9 +175,7 @@ class GroupDetailActivity : AppCompatActivity() {
         input.requestFocus()
     }
 
-    // Add member and recalculate all expenses
     private fun addMemberAndRecalculate(memberName: String) {
-        // Check current member count
         val currentMemberCount = viewModel.groupMembers.value?.size ?: 0
 
         if (currentMemberCount >= 50) {
@@ -167,7 +187,6 @@ class GroupDetailActivity : AppCompatActivity() {
             return
         }
 
-        // Check for duplicate names
         val existingNames = viewModel.groupMembers.value?.map { it.name.lowercase().trim() } ?: emptyList()
         if (existingNames.contains(memberName.lowercase().trim())) {
             MaterialAlertDialogBuilder(this)
@@ -183,33 +202,26 @@ class GroupDetailActivity : AppCompatActivity() {
             name = memberName
         )
 
-        // Check current state
-        println("DEBUG: Adding member to group with ${currentMemberCount} existing members")
-
         viewModel.addMemberAndRecalculateExpenses(newMember)
         Toast.makeText(this, "$memberName added! All expenses recalculated. (${currentMemberCount + 1}/50 members)", Toast.LENGTH_LONG).show()
 
-        // Force refresh after a delay
         binding.root.postDelayed({
             updateProgressBar()
         }, 1000)
     }
 
     private fun handleMemberPaymentStatusChange(memberId: Long, isSettled: Boolean) {
-        // Find the member name for personalized message
         val memberName = memberAdapter.getMembers().find { it.id == memberId }?.name ?: "Member"
+        val expenseTitle = focusedExpense?.title ?: "expense"
 
         if (isSettled) {
-            // Mark all unpaid splits for this member as paid
             viewModel.markMemberAsSettled(memberId)
-            Toast.makeText(this, "$memberName marked as settled", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "$memberName marked as settled for $expenseTitle", Toast.LENGTH_SHORT).show()
         } else {
-            // Mark all paid splits for this member as unpaid
             viewModel.markMemberAsUnsettled(memberId)
-            Toast.makeText(this, "$memberName marked as unsettled", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "$memberName marked as unsettled for $expenseTitle", Toast.LENGTH_SHORT).show()
         }
 
-        // Force update the progress bar after a short delay to allow database update
         binding.root.postDelayed({
             updateProgressBar()
         }, 100)
@@ -229,7 +241,6 @@ class GroupDetailActivity : AppCompatActivity() {
             val memberCount = members.size
             binding.tvMemberCount.text = "$memberCount members"
 
-            // Show member count and disable button at limit
             if (memberCount >= 50) {
                 binding.btnAddMember.text = "Maximum Members (50/50)"
                 binding.btnAddMember.isEnabled = false
@@ -243,51 +254,61 @@ class GroupDetailActivity : AppCompatActivity() {
             updateProgressBar()
         }
 
+        viewModel.groupExpenses.observe(this) { expenses ->
+            allExpenses = expenses
+            val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+            val totalAmount = expenses.sumOf { it.amount }
+            binding.tvGroupTotalExpenses.text = "Group Total: ${format.format(totalAmount)}"
+
+            if (expenses.isEmpty()) {
+                binding.rvExpenses.visibility = View.GONE
+                binding.tvNoExpenses.visibility = View.VISIBLE
+                binding.cardReceiptImage.visibility = View.GONE
+                focusedExpense = null
+                memberAdapter.setFocusedExpense(null)
+            } else {
+                binding.rvExpenses.visibility = View.VISIBLE
+                binding.tvNoExpenses.visibility = View.GONE
+                expenseAdapter.submitList(expenses)
+                updateFocusedExpenseUI(viewModel.selectedExpenseId.value)
+            }
+            updateProgressBar()
+        }
+
+        viewModel.groupTotalPaid.observe(this) { paidAmount ->
+            val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+            binding.tvGroupTotalPaid.text = "Paid: ${format.format(paidAmount ?: 0.0)}"
+        }
+
+        viewModel.selectedExpenseId.observe(this) { selectedId ->
+            expenseAdapter.setSelectedExpenseId(selectedId)
+            updateFocusedExpenseUI(selectedId)
+        }
+
         viewModel.memberBalances.observe(this) { balances ->
             memberAdapter.updateBalances(balances)
             updateProgressBar()
         }
 
-        viewModel.groupExpenses.observe(this) { expenses ->
-            if (expenses.isEmpty()) {
-                binding.rvExpenses.visibility = View.GONE
-                binding.tvNoExpenses.visibility = View.VISIBLE
-                binding.cardReceiptImage.visibility = View.GONE
-            } else {
-                binding.rvExpenses.visibility = View.VISIBLE
-                binding.tvNoExpenses.visibility = View.GONE
-                expenseAdapter.submitList(expenses)
-
-                // Show receipt for the latest expense
-                displayLatestExpenseReceipt(expenses)
-            }
-            updateProgressBar()
-        }
         viewModel.categories.observe(this) { categoryList ->
             categories = categoryList ?: emptyList()
             expenseAdapter.updateCategories(categories)
         }
     }
 
-    // Receipt display
-    private fun displayLatestExpenseReceipt(expenses: List<Expense>) {
-        println("DEBUG: Checking for receipts in ${expenses.size} expenses")
+    private fun updateFocusedExpenseUI(selectedId: Long?) {
+        focusedExpense = allExpenses.find { it.id == selectedId } ?: allExpenses.firstOrNull()
+        memberAdapter.setFocusedExpense(focusedExpense?.title)
+        displayReceiptForExpense(focusedExpense)
+        updateProgressBar()
+    }
 
-        // Get the most recent expense with a receipt
-        val expenseWithReceipt = expenses.firstOrNull { expense ->
-            !expense.receiptImagePath.isNullOrBlank()
-        }
-
-        if (expenseWithReceipt?.receiptImagePath != null) {
-            println("DEBUG: Found expense with receipt: ${expenseWithReceipt.title}")
-            println("DEBUG: Receipt path: ${expenseWithReceipt.receiptImagePath}")
-
+    private fun displayReceiptForExpense(expense: Expense?) {
+        val imagePath = expense?.receiptImagePath
+        if (expense != null && !imagePath.isNullOrBlank()) {
             try {
-                val file = File(expenseWithReceipt.receiptImagePath)
-                println("DEBUG: File exists: ${file.exists()}")
-
+                val file = File(imagePath)
                 if (file.exists()) {
-                    // Load and display the image
                     val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         val source = ImageDecoder.createSource(file)
                         ImageDecoder.decodeBitmap(source)
@@ -299,58 +320,42 @@ class GroupDetailActivity : AppCompatActivity() {
                     if (bitmap != null) {
                         binding.ivReceiptImage.setImageBitmap(bitmap)
                         binding.cardReceiptImage.visibility = View.VISIBLE
-                        binding.tvReceiptLabel.text = "Receipt for: ${expenseWithReceipt.title}"
-
-                        println("DEBUG: Receipt image loaded successfully")
+                        binding.tvReceiptLabel.text = "Receipt for: ${expense.title}"
 
                         binding.cardReceiptImage.setOnClickListener {
-                            println("DEBUG: Receipt card clicked!")
-                            showFullSizeReceipt(expenseWithReceipt.receiptImagePath)
+                            showFullSizeReceipt(imagePath)
                         }
 
                         binding.ivReceiptImage.setOnClickListener {
-                            println("DEBUG: Receipt image clicked!")
-                            showFullSizeReceipt(expenseWithReceipt.receiptImagePath)
+                            showFullSizeReceipt(imagePath)
                         }
                     } else {
-                        println("DEBUG: Failed to decode bitmap")
                         binding.cardReceiptImage.visibility = View.GONE
                     }
                 } else {
-                    println("DEBUG: Receipt file does not exist")
                     binding.cardReceiptImage.visibility = View.GONE
                 }
             } catch (e: Exception) {
-                println("ERROR: Exception loading receipt: ${e.message}")
                 e.printStackTrace()
                 binding.cardReceiptImage.visibility = View.GONE
             }
         } else {
-            println("DEBUG: No expenses with receipts found")
             binding.cardReceiptImage.visibility = View.GONE
         }
     }
 
-    // Full size receipt viewer
     private fun showFullSizeReceipt(imagePath: String) {
-        println("DEBUG: showFullSizeReceipt called with path: $imagePath")
-
         try {
             val file = File(imagePath)
             if (!file.exists()) {
-                println("ERROR: Receipt file not found: $imagePath")
                 Toast.makeText(this, "Receipt image not found", Toast.LENGTH_SHORT).show()
                 return
             }
 
-            println("DEBUG: Creating dialog...")
-
-            // Use the dialog_receipt_viewer.xml layout
             val dialogView = layoutInflater.inflate(R.layout.dialog_receipt_viewer, null)
             val imageView = dialogView.findViewById<ImageView>(R.id.ivFullReceipt)
             val closeButton = dialogView.findViewById<View>(R.id.btnCloseReceipt)
 
-            // Load the bitmap
             val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val source = ImageDecoder.createSource(file)
                 ImageDecoder.decodeBitmap(source)
@@ -362,44 +367,43 @@ class GroupDetailActivity : AppCompatActivity() {
             if (bitmap != null) {
                 imageView.setImageBitmap(bitmap)
 
-                // Create dialog WITHOUT title
                 val dialog = MaterialAlertDialogBuilder(this)
-                    .setView(dialogView)  // REMOVED .setTitle() to eliminate title
+                    .setView(dialogView)
                     .create()
 
-                // Set up close button
                 closeButton.setOnClickListener {
                     dialog.dismiss()
                 }
 
                 dialog.show()
-
-                println("DEBUG: Dialog shown successfully")
             } else {
                 Toast.makeText(this, "Failed to load receipt image", Toast.LENGTH_SHORT).show()
             }
-
         } catch (e: Exception) {
-            println("ERROR: Exception in showFullSizeReceipt: ${e.message}")
             e.printStackTrace()
             Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // Updates the progress bar
     private fun updateProgressBar() {
         val members = memberAdapter.getMembers()
         val balances = memberAdapter.getBalances()
+        val activeExpense = focusedExpense
 
-        if (members.isEmpty()) {
+        if (members.isEmpty() || activeExpense == null) {
             binding.progressBarPayments.progress = 0
-            binding.tvProgressLabel.text = "No members yet"
+            binding.tvProgressLabel.text = "No expense selected"
             binding.tvProgressPercentage.text = "0%"
             return
         }
 
-        val settledCount = balances.count { it.owedAmount == 0.0 }
-        val totalMembers = members.size
+        val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+        val participatingBalances = balances.filter { it.owedAmount > 0 || it.paidAmount > 0 }
+        val totalMembers = if (participatingBalances.isNotEmpty()) participatingBalances.size else members.size
+        val settledCount = participatingBalances.count { it.owedAmount == 0.0 && it.paidAmount > 0.0 }
+        val rawPaid = participatingBalances.sumOf { it.paidAmount }
+        val displayPaid = if (settledCount == totalMembers && totalMembers > 0) activeExpense.amount else rawPaid
+
         val progressPercentage = if (totalMembers > 0) {
             (settledCount * 100) / totalMembers
         } else {
@@ -407,10 +411,10 @@ class GroupDetailActivity : AppCompatActivity() {
         }
 
         binding.progressBarPayments.progress = progressPercentage
-        binding.tvProgressLabel.text = "$settledCount of $totalMembers members settled"
+        binding.tvProgressLabel.text =
+            "${activeExpense.title}: ${format.format(displayPaid)} / ${format.format(activeExpense.amount)} ($settledCount of $totalMembers settled)"
         binding.tvProgressPercentage.text = "$progressPercentage%"
 
-        // Change progress bar color based on completion
         val progressTint = when {
             progressPercentage == 100 -> android.R.color.holo_green_dark
             progressPercentage >= 50 -> android.R.color.holo_orange_dark
@@ -434,7 +438,6 @@ class GroupDetailActivity : AppCompatActivity() {
             .show()
     }
 
-    // Method to handle editing member names
     private fun showEditMemberNameDialog(member: GroupMember) {
         val input = TextInputEditText(this)
         input.setText(member.name)
@@ -462,18 +465,15 @@ class GroupDetailActivity : AppCompatActivity() {
                         Toast.makeText(this, "No changes made", Toast.LENGTH_SHORT).show()
                     }
                     isDuplicateMemberName(newName, member.id) -> {
-                        // Show duplicate name error
                         MaterialAlertDialogBuilder(this)
                             .setTitle("Duplicate Member Name")
                             .setMessage("A member named '$newName' already exists in this group.\n\nPlease choose a different name.")
                             .setPositiveButton("OK") { _, _ ->
-                                // Re-open the edit dialog to let user try again
                                 showEditMemberNameDialog(member)
                             }
                             .show()
                     }
                     else -> {
-                        // Name is valid, update the member
                         val updatedMember = member.copy(name = newName)
                         viewModel.updateMember(updatedMember)
                         Toast.makeText(this, "Member name updated to '$newName'", Toast.LENGTH_SHORT).show()
@@ -483,18 +483,13 @@ class GroupDetailActivity : AppCompatActivity() {
             .setNegativeButton("Cancel", null)
             .show()
 
-        // Focus the input and show keyboard
         input.requestFocus()
     }
 
-    // Check if member name already exists in the group
     private fun isDuplicateMemberName(newName: String, excludeMemberId: Long): Boolean {
         val currentMembers = viewModel.groupMembers.value ?: emptyList()
-
-        // Normalize the new name for comparison (lowercase, trimmed)
         val normalizedNewName = newName.lowercase().trim()
 
-        // Check if any other member (excluding the one being edited) has the same name
         return currentMembers.any { member ->
             member.id != excludeMemberId &&
                     member.name.lowercase().trim() == normalizedNewName
@@ -513,7 +508,6 @@ class GroupDetailActivity : AppCompatActivity() {
             .show()
     }
 
-    // Remove member and recalculate expenses
     private fun removeMemberAndRecalculate(member: GroupMember) {
         viewModel.removeMemberAndRecalculateExpenses(member)
         Toast.makeText(this, "${member.name} removed. All expenses recalculated.", Toast.LENGTH_LONG).show()
@@ -530,20 +524,27 @@ class GroupDetailActivity : AppCompatActivity() {
     }
 }
 
-// Adapter for displaying expenses
-class GroupExpenseAdapter : RecyclerView.Adapter<GroupExpenseAdapter.ExpenseViewHolder>() {
+class GroupExpenseAdapter(
+    private val onExpenseClick: (Expense) -> Unit = {},
+    private val onExpenseLongClick: (Expense) -> Unit = {}
+) : RecyclerView.Adapter<GroupExpenseAdapter.ExpenseViewHolder>() {
 
     private var expenses = listOf<Expense>()
     private var categories = listOf<Category>()
+    private var selectedExpenseId: Long? = null
 
     fun submitList(newExpenses: List<Expense>) {
         expenses = newExpenses
         notifyDataSetChanged()
     }
 
-    // Method to update categories
     fun updateCategories(newCategories: List<Category>) {
         categories = newCategories
+        notifyDataSetChanged()
+    }
+
+    fun setSelectedExpenseId(expenseId: Long?) {
+        selectedExpenseId = expenseId
         notifyDataSetChanged()
     }
 
@@ -566,11 +567,42 @@ class GroupExpenseAdapter : RecyclerView.Adapter<GroupExpenseAdapter.ExpenseView
         private val binding: ItemGroupExpenseBinding
     ) : RecyclerView.ViewHolder(binding.root) {
 
+        init {
+            binding.root.setOnClickListener {
+                val position = bindingAdapterPosition
+                if (position != RecyclerView.NO_POSITION) {
+                    onExpenseClick(expenses[position])
+                }
+            }
+
+            binding.root.setOnLongClickListener {
+                val position = bindingAdapterPosition
+                if (position != RecyclerView.NO_POSITION) {
+                    onExpenseLongClick(expenses[position])
+                    true
+                } else {
+                    false
+                }
+            }
+        }
 
         fun bind(expense: Expense) {
+            val isSelected = expense.id == selectedExpenseId
+            val context = binding.root.context
+
+            if (isSelected) {
+                binding.cardExpense.strokeWidth = (2 * context.resources.displayMetrics.density).toInt()
+                binding.cardExpense.strokeColor = ContextCompat.getColor(context, R.color.colorPrimary)
+                binding.cardExpense.cardElevation = 6f
+                binding.tvSelectedBadge.visibility = View.VISIBLE
+            } else {
+                binding.cardExpense.strokeWidth = 0
+                binding.cardExpense.cardElevation = 1f
+                binding.tvSelectedBadge.visibility = View.GONE
+            }
+
             binding.tvExpenseTitle.text = expense.title
 
-            // Display category
             val category = categories.find { it.id == expense.categoryId }
             if (category != null) {
                 binding.tvExpenseCategory.text = category.name
@@ -586,14 +618,12 @@ class GroupExpenseAdapter : RecyclerView.Adapter<GroupExpenseAdapter.ExpenseView
             val dateFormat = SimpleDateFormat("MMM dd", Locale.US)
             binding.tvExpenseDate.text = dateFormat.format(expense.date)
 
-            // Show receipt indicator
             if (!expense.receiptImagePath.isNullOrBlank()) {
                 binding.ivHasReceipt.visibility = View.VISIBLE
             } else {
                 binding.ivHasReceipt.visibility = View.GONE
             }
 
-            // Show notes if they exist
             if (!expense.notes.isNullOrBlank()) {
                 binding.tvExpenseNotes.text = "📝 ${expense.notes}"
                 binding.tvExpenseNotes.visibility = View.VISIBLE
@@ -611,6 +641,7 @@ class GroupMemberAdapter(
 
     private var members = listOf<GroupMember>()
     private var balances = listOf<MemberBalance>()
+    private var focusedExpenseTitle: String? = null
 
     fun submitList(newMembers: List<GroupMember>) {
         members = newMembers
@@ -619,6 +650,11 @@ class GroupMemberAdapter(
 
     fun updateBalances(newBalances: List<MemberBalance>) {
         balances = newBalances
+        notifyDataSetChanged()
+    }
+
+    fun setFocusedExpense(title: String?) {
+        focusedExpenseTitle = title
         notifyDataSetChanged()
     }
 
@@ -653,63 +689,64 @@ class GroupMemberAdapter(
                 }
             }
 
-            // Prevent checkbox from interfering with card clicks
             binding.cbSettled.setOnClickListener {
-
             }
         }
 
         fun bind(member: GroupMember) {
             binding.tvMemberName.text = member.name
-
-            // Set the first letter of the member's name in the icon
             binding.tvMemberIcon.text = member.name.firstOrNull()?.uppercaseChar()?.toString() ?: "M"
 
             val memberBalance = balances.find { it.memberId == member.id }
-            if (memberBalance != null) {
+            if (focusedExpenseTitle != null && memberBalance != null) {
                 val owedAmount = memberBalance.owedAmount
+                val paidAmount = memberBalance.paidAmount
                 val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
 
-                if (owedAmount > 0) {
-                    binding.tvMemberBalance.text = "Owes ${format.format(owedAmount)}"
-                    binding.tvMemberBalance.setTextColor(
-                        binding.root.context.getColor(android.R.color.holo_red_dark)
-                    )
-                    binding.cbSettled.visibility = View.VISIBLE
+                when {
+                    owedAmount > 0 -> {
+                        binding.tvMemberBalance.text = "Owes ${format.format(owedAmount)}"
+                        binding.tvMemberBalance.setTextColor(
+                            binding.root.context.getColor(android.R.color.holo_red_dark)
+                        )
+                        binding.cbSettled.visibility = View.VISIBLE
 
-                    // Clear listener before setting state
-                    binding.cbSettled.setOnCheckedChangeListener(null)
-                    binding.cbSettled.isChecked = false
+                        binding.cbSettled.setOnCheckedChangeListener(null)
+                        binding.cbSettled.isChecked = false
 
-                    // Set listener after setting state
-                    binding.cbSettled.setOnCheckedChangeListener { _, isChecked ->
-                        onPaymentStatusChanged(member.id, isChecked)
+                        binding.cbSettled.setOnCheckedChangeListener { _, isChecked ->
+                            onPaymentStatusChanged(member.id, isChecked)
+                        }
                     }
+                    paidAmount > 0 -> {
+                        binding.tvMemberBalance.text = "Settled"
+                        binding.tvMemberBalance.setTextColor(
+                            binding.root.context.getColor(android.R.color.holo_green_dark)
+                        )
+                        binding.cbSettled.visibility = View.VISIBLE
 
-                } else {
-                    binding.tvMemberBalance.text = "Settled"
-                    binding.tvMemberBalance.setTextColor(
-                        binding.root.context.getColor(android.R.color.holo_green_dark)
-                    )
-                    binding.cbSettled.visibility = View.VISIBLE
+                        binding.cbSettled.setOnCheckedChangeListener(null)
+                        binding.cbSettled.isChecked = true
 
-                    // Clear listener before setting state
-                    binding.cbSettled.setOnCheckedChangeListener(null)
-                    binding.cbSettled.isChecked = true
-
-                    // Set listener after setting state
-                    binding.cbSettled.setOnCheckedChangeListener { _, isChecked ->
-                        onPaymentStatusChanged(member.id, isChecked)
+                        binding.cbSettled.setOnCheckedChangeListener { _, isChecked ->
+                            onPaymentStatusChanged(member.id, isChecked)
+                        }
+                    }
+                    else -> {
+                        binding.tvMemberBalance.text = "Not in this bill"
+                        binding.tvMemberBalance.setTextColor(
+                            binding.root.context.getColor(android.R.color.darker_gray)
+                        )
+                        binding.cbSettled.visibility = View.GONE
+                        binding.cbSettled.setOnCheckedChangeListener(null)
                     }
                 }
             } else {
-                binding.tvMemberBalance.text = "No expenses"
+                binding.tvMemberBalance.text = "No expense selected"
                 binding.tvMemberBalance.setTextColor(
                     binding.root.context.getColor(android.R.color.darker_gray)
                 )
                 binding.cbSettled.visibility = View.GONE
-
-                // Always clear listener for items without balance
                 binding.cbSettled.setOnCheckedChangeListener(null)
             }
         }

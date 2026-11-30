@@ -4,10 +4,11 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.Observer
+import androidx.lifecycle.switchMap
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import java.util.*
-import androidx.lifecycle.Observer
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val database = BillBuddyDatabase.getDatabase(application)
@@ -15,7 +16,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val groupDao = database.groupDao()
 
     val personalTotal: LiveData<Double?> = expenseDao.getTotalPersonalExpenses()
-
     val groupBalance: LiveData<Double?> = expenseDao.getTotalGroupSpending()
 
     private val _hasGroups = MutableLiveData<Boolean>()
@@ -46,7 +46,6 @@ class AddExpenseViewModel(application: Application) : AndroidViewModel(applicati
     }
 }
 
-// Groups ViewModel
 class GroupsViewModel(application: Application) : AndroidViewModel(application) {
     private val database = BillBuddyDatabase.getDatabase(application)
     private val groupDao = database.groupDao()
@@ -59,7 +58,6 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
 
     val categories = categoryDao.getAllCategories()
 
-    // Observe both groups and all members to trigger updates
     private val groupsObserver = Observer<List<ExpenseGroup>> {
         recalculateGroupDetails()
     }
@@ -73,13 +71,8 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     init {
-        // Observe groups, members, and expenses for instant updates
         groupDao.getGroupsWithDetails().observeForever(groupsObserver)
-
-        // This is the key fix - observe ALL group members, not just for specific groups
         database.groupMemberDao().getAllGroupMembers().observeForever(membersObserver)
-
-        // Also observe expenses to update totals instantly
         database.expenseDao().getAllGroupExpenses().observeForever(expensesObserver)
     }
 
@@ -103,7 +96,6 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 _groupsWithCalculations.postValue(updatedGroups)
             } catch (e: Exception) {
-                println("ERROR: Failed to recalculate group details: ${e.message}")
                 e.printStackTrace()
             }
         }
@@ -117,22 +109,14 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteGroup(group: ExpenseGroup) {
         viewModelScope.launch {
-            // Delete all group members first
             groupMemberDao.deleteAllGroupMembers(group.id)
-
-            // Delete all expenses for this group
             deleteGroupExpenses(group.id)
-
-            // Delete the group
             groupDao.delete(group)
         }
     }
 
     private suspend fun deleteGroupExpenses(groupId: Long) {
-        // Get all expenses for this group
         val expenses = expenseDao.getGroupExpensesSync(groupId)
-
-        // Delete each expense
         expenses.forEach { expense ->
             expenseDao.delete(expense)
         }
@@ -146,7 +130,6 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
     }
 }
 
-// Group Detail ViewModel
 class GroupDetailViewModel(
     application: Application,
     private val groupId: Long
@@ -160,14 +143,43 @@ class GroupDetailViewModel(
 
     val groupMembers = groupMemberDao.getGroupMembers(groupId)
     val groupExpenses = expenseDao.getGroupExpenses(groupId)
-    val memberBalances = expenseSplitDao.getGroupMemberBalances(groupId)
     val categories = database.categoryDao().getAllCategories()
+    val groupTotalPaid: LiveData<Double> = expenseSplitDao.getGroupTotalPaidAmount(groupId)
+
+    private val _selectedExpenseId = MutableLiveData<Long?>(null)
+    val selectedExpenseId: LiveData<Long?> = _selectedExpenseId
+
+    // Automatically tracks balances for whichever single expense is focused
+    val memberBalances: LiveData<List<MemberBalance>> = _selectedExpenseId.switchMap { expenseId ->
+        if (expenseId != null) {
+            expenseSplitDao.getMemberBalancesForExpense(groupId, expenseId)
+        } else {
+            MutableLiveData(emptyList())
+        }
+    }
 
     private val _group = MutableLiveData<ExpenseGroup>()
     val group: LiveData<ExpenseGroup> = _group
 
+    private var knownExpenseIds: Set<Long> = emptySet()
+
+    private val expensesObserver = Observer<List<Expense>> { expenses ->
+        val currentIds = expenses.map { it.id }.toSet()
+        val newlyAddedExpense = expenses.firstOrNull { it.id !in knownExpenseIds }
+        knownExpenseIds = currentIds
+
+        val currentSelected = _selectedExpenseId.value
+        _selectedExpenseId.value = when {
+            expenses.isEmpty() -> null
+            newlyAddedExpense != null -> newlyAddedExpense.id
+            currentSelected != null && currentIds.contains(currentSelected) -> currentSelected
+            else -> expenses.first().id
+        }
+    }
+
     init {
         loadGroup()
+        groupExpenses.observeForever(expensesObserver)
     }
 
     private fun loadGroup() {
@@ -176,15 +188,23 @@ class GroupDetailViewModel(
         }
     }
 
+    fun selectExpense(expenseId: Long) {
+        if (_selectedExpenseId.value != expenseId) {
+            _selectedExpenseId.value = expenseId
+        }
+    }
+
     fun markMemberAsSettled(memberId: Long) {
+        val focusedExpenseId = _selectedExpenseId.value ?: return
         viewModelScope.launch {
-            expenseSplitDao.markAllMemberSplitsAsPaid(memberId, true, Date())
+            expenseSplitDao.markMemberSplitAsPaidForExpense(focusedExpenseId, memberId, true, Date())
         }
     }
 
     fun markMemberAsUnsettled(memberId: Long) {
+        val focusedExpenseId = _selectedExpenseId.value ?: return
         viewModelScope.launch {
-            expenseSplitDao.markAllMemberSplitsAsPaid(memberId, false, null)
+            expenseSplitDao.markMemberSplitAsPaidForExpense(focusedExpenseId, memberId, false, null)
         }
     }
 
@@ -200,31 +220,28 @@ class GroupDetailViewModel(
         }
     }
 
+    fun deleteGroupExpense(expense: Expense) {
+        viewModelScope.launch {
+            val splits = expenseSplitDao.getExpenseSplitsSync(expense.id)
+            splits.forEach { split ->
+                expenseSplitDao.delete(split)
+            }
+            expenseDao.delete(expense)
+        }
+    }
+
     fun addMemberAndRecalculateExpenses(newMember: GroupMember) {
         viewModelScope.launch {
             try {
-                // Add the new member first
                 val newMemberId = groupMemberDao.insert(newMember)
-
-                // Get all current group expenses (synchronously)
                 val groupExpenses = expenseDao.getGroupExpensesSync(groupId)
-
-                // Get all current members including the new one (synchronously)
                 val allMembers = groupMemberDao.getGroupMembersSync(groupId)
                 val memberCount = allMembers.size
 
-                println("DEBUG: Found ${groupExpenses.size} expenses to recalculate for ${memberCount} members")
-
-                // Recalculate each expense
                 groupExpenses.forEach { expense ->
-                    println("DEBUG: Recalculating expense: ${expense.title} - ₱${expense.amount}")
                     recalculateExpenseSplits(expense, memberCount, newMemberId)
                 }
-
-                println("DEBUG: Recalculation completed")
-
             } catch (e: Exception) {
-                println("ERROR: Failed to add member and recalculate: ${e.message}")
                 e.printStackTrace()
             }
         }
@@ -233,118 +250,73 @@ class GroupDetailViewModel(
     fun removeMemberAndRecalculateExpenses(memberToRemove: GroupMember) {
         viewModelScope.launch {
             try {
-                // Get all current group expenses before removing member
                 val groupExpenses = expenseDao.getGroupExpensesSync(groupId)
-
-                // Delete all expense splits for this member first
                 deleteAllMemberSplits(memberToRemove.id)
-
-                // Remove the member
                 groupMemberDao.delete(memberToRemove)
 
-                // Get remaining members count
                 val remainingMembers = groupMemberDao.getGroupMembersSync(groupId)
                 val newMemberCount = remainingMembers.size
 
-                println("DEBUG: Removed member ${memberToRemove.name}")
-                println("DEBUG: Remaining members: ${newMemberCount}")
-
-                // Only recalculate if there are still members left
                 if (newMemberCount > 0) {
-                    // Recalculate each expense for remaining members
                     groupExpenses.forEach { expense ->
-                        println("DEBUG: Recalculating expense: ${expense.title} - ₱${expense.amount}")
                         recalculateExpenseAfterRemoval(expense, newMemberCount)
                     }
-                } else {
-                    println("DEBUG: No members left in group")
                 }
-
-                println("DEBUG: Recalculation after removal completed")
-
             } catch (e: Exception) {
-                println("ERROR: Failed to remove member and recalculate: ${e.message}")
                 e.printStackTrace()
             }
         }
     }
 
     private suspend fun deleteAllMemberSplits(memberId: Long) {
-        // Get all splits for this member across all expenses
         val memberSplits = expenseSplitDao.getAllSplitsForMember(memberId)
-
-        // Delete each split
         memberSplits.forEach { split ->
             expenseSplitDao.delete(split)
         }
-
-        println("DEBUG: Deleted ${memberSplits.size} expense splits for member")
     }
 
     private suspend fun recalculateExpenseAfterRemoval(expense: Expense, newMemberCount: Int) {
         try {
-            // Get remaining splits for this expense
             val remainingSplits = expenseSplitDao.getExpenseSplitsSync(expense.id)
-
-            // Calculate new split amount for remaining members
             val newSplitAmount = expense.amount / newMemberCount
 
-            println("DEBUG: Expense ${expense.title}: ₱${expense.amount} ÷ ${newMemberCount} = ₱${newSplitAmount} per person")
-
-            // Update all remaining splits with new amount
             remainingSplits.forEach { split ->
-                val updatedSplit = split.copy(
-                    amount = newSplitAmount
-                    // Keep the same isPaid status
-                )
+                val updatedSplit = split.copy(amount = newSplitAmount)
                 expenseSplitDao.update(updatedSplit)
-                println("DEBUG: Updated split for member ${split.memberId}: ₱${newSplitAmount}")
             }
-
         } catch (e: Exception) {
-            println("ERROR: Failed to recalculate splits after removal for expense ${expense.title}: ${e.message}")
             e.printStackTrace()
         }
     }
 
     private suspend fun recalculateExpenseSplits(expense: Expense, newMemberCount: Int, newMemberId: Long) {
         try {
-            // Get existing splits for this expense
             val existingSplits = expenseSplitDao.getExpenseSplitsSync(expense.id)
-
-            // Calculate new split amount
             val newSplitAmount = expense.amount / newMemberCount
 
-            println("DEBUG: Expense ${expense.title}: ₱${expense.amount} ÷ ${newMemberCount} = ₱${newSplitAmount} per person")
-
-            // Update existing splits with new amount
             existingSplits.forEach { split ->
-                val updatedSplit = split.copy(
-                    amount = newSplitAmount
-                    // Keep the same isPaid status
-                )
+                val updatedSplit = split.copy(amount = newSplitAmount)
                 expenseSplitDao.update(updatedSplit)
-                println("DEBUG: Updated split for member ${split.memberId}: ₱${newSplitAmount}")
             }
 
-            // Add new split for the new member
             val newSplit = ExpenseSplit(
                 expenseId = expense.id,
                 memberId = newMemberId,
                 amount = newSplitAmount,
-                isPaid = false // New member hasn't paid yet
+                isPaid = false
             )
             expenseSplitDao.insert(newSplit)
-            println("DEBUG: Added new split for member ${newMemberId}: ₱${newSplitAmount}")
-
         } catch (e: Exception) {
-            println("ERROR: Failed to recalculate splits for expense ${expense.title}: ${e.message}")
             e.printStackTrace()
         }
     }
+
+    override fun onCleared() {
+        super.onCleared()
+        groupExpenses.removeObserver(expensesObserver)
+    }
 }
 
-// Personal History ViewModel
 class PersonalHistoryViewModel(application: Application) : AndroidViewModel(application) {
     private val database = BillBuddyDatabase.getDatabase(application)
     private val expenseDao = database.expenseDao()
@@ -358,7 +330,6 @@ class PersonalHistoryViewModel(application: Application) : AndroidViewModel(appl
     }
 }
 
-// Spending Summary ViewModel
 class SpendingSummaryViewModel(application: Application) : AndroidViewModel(application) {
     private val database = BillBuddyDatabase.getDatabase(application)
     private val expenseDao = database.expenseDao()
@@ -382,7 +353,6 @@ class SpendingSummaryViewModel(application: Application) : AndroidViewModel(appl
     val personalExpenses: LiveData<List<ExpenseWithDetails>> = _personalExpenses
 
     init {
-        // Set current year as default
         val currentYear = Calendar.getInstance().get(Calendar.YEAR).toString()
         _selectedYear.value = currentYear
 
@@ -396,7 +366,6 @@ class SpendingSummaryViewModel(application: Application) : AndroidViewModel(appl
             val years = expenseDao.getAvailableYears().filterNotNull()
             _availableYears.postValue(years)
 
-            // If current year is not in available years select the most recent year
             val currentYear = _selectedYear.value
             if (years.isNotEmpty() && !years.contains(currentYear)) {
                 val firstYear = years.first().toString()
@@ -421,22 +390,15 @@ class SpendingSummaryViewModel(application: Application) : AndroidViewModel(appl
         calendar.set(Calendar.YEAR, year.toInt())
 
         val (startDate, endDate) = when (period) {
-            Period.WEEK -> {
-                // Get current Sunday-Saturday week
-                getCurrentWeekSundayToSaturday()
-            }
+            Period.WEEK -> getCurrentWeekSundayToSaturday()
             Period.MONTH -> {
-                // For monthly, use current month in selected year
                 val currentYear = Calendar.getInstance().get(Calendar.YEAR)
-
                 if (year.toInt() == currentYear) {
-                    // Current year - use actual current month
                     val endCal = Calendar.getInstance()
                     val startCal = Calendar.getInstance()
                     startCal.add(Calendar.MONTH, -1)
                     Pair(startCal.time, endCal.time)
                 } else {
-                    // Past year - use December
                     calendar.set(Calendar.MONTH, Calendar.DECEMBER)
                     calendar.set(Calendar.DAY_OF_MONTH, calendar.getActualMaximum(Calendar.DAY_OF_MONTH))
                     val endDate = calendar.time
@@ -447,7 +409,6 @@ class SpendingSummaryViewModel(application: Application) : AndroidViewModel(appl
                 }
             }
             Period.YEAR -> {
-                // For yearly, use entire selected year
                 val startCal = Calendar.getInstance()
                 startCal.set(Calendar.YEAR, year.toInt())
                 startCal.set(Calendar.MONTH, Calendar.JANUARY)
@@ -470,7 +431,6 @@ class SpendingSummaryViewModel(application: Application) : AndroidViewModel(appl
             }
         }
 
-        // Load data with year filtering
         expenseDao.getPersonalExpensesByCategoryByYearAndPeriod(year, startDate, endDate)
             .observeForever { expenses ->
                 _categoryExpenses.value = expenses
@@ -488,14 +448,10 @@ class SpendingSummaryViewModel(application: Application) : AndroidViewModel(appl
             }
     }
 
-    // Get current week from Sunday to Saturday
     private fun getCurrentWeekSundayToSaturday(): Pair<Date, Date> {
         val calendar = Calendar.getInstance()
-
-        // Ensure Sunday is the first day of the week
         calendar.firstDayOfWeek = Calendar.SUNDAY
 
-        // Get the current week's Sunday (start of week)
         calendar.set(Calendar.DAY_OF_WEEK, Calendar.SUNDAY)
         calendar.set(Calendar.HOUR_OF_DAY, 0)
         calendar.set(Calendar.MINUTE, 0)
@@ -503,15 +459,12 @@ class SpendingSummaryViewModel(application: Application) : AndroidViewModel(appl
         calendar.set(Calendar.MILLISECOND, 0)
         val startOfWeek = calendar.time
 
-        // Get the current week's Saturday (end of week)
         calendar.set(Calendar.DAY_OF_WEEK, Calendar.SATURDAY)
         calendar.set(Calendar.HOUR_OF_DAY, 23)
         calendar.set(Calendar.MINUTE, 59)
         calendar.set(Calendar.SECOND, 59)
         calendar.set(Calendar.MILLISECOND, 999)
         val endOfWeek = calendar.time
-
-        println("DEBUG: Week range - Start: $startOfWeek, End: $endOfWeek")
 
         return Pair(startOfWeek, endOfWeek)
     }
@@ -525,7 +478,6 @@ class SpendingSummaryViewModel(application: Application) : AndroidViewModel(appl
     }
 }
 
-// Categories ViewModel
 class CategoriesViewModel(application: Application) : AndroidViewModel(application) {
     private val database = BillBuddyDatabase.getDatabase(application)
     private val categoryDao = database.categoryDao()
@@ -533,11 +485,9 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
 
     val categories = categoryDao.getAllCategories()
 
-    // Categories with expense statistics
     private val _categoriesWithStats = MutableLiveData<List<CategoryWithStats>>()
     val categoriesWithStats: LiveData<List<CategoryWithStats>> = _categoriesWithStats
 
-    // Expenses for selected category
     private val _categoryExpenses = MutableLiveData<List<ExpenseWithDetails>>()
     val categoryExpenses: LiveData<List<ExpenseWithDetails>> = _categoryExpenses
 
@@ -576,7 +526,7 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
                 isDefault = false
             )
             categoryDao.insert(category)
-            loadCategoriesWithStats() // Refresh the list
+            loadCategoriesWithStats()
         }
     }
 
@@ -623,17 +573,19 @@ class AddGroupExpenseViewModel(application: Application) : AndroidViewModel(appl
     private val _groupMembers = MutableLiveData<List<GroupMember>>()
     val groupMembers: LiveData<List<GroupMember>> = _groupMembers
 
+    private var currentMembersLiveData: LiveData<List<GroupMember>>? = null
+    private val membersObserver = Observer<List<GroupMember>> { members ->
+        _groupMembers.value = members
+    }
+
     fun createGroupWithMembers(groupName: String, description: String?, memberNames: List<String>) {
         viewModelScope.launch {
-            // Create the group first
             val group = ExpenseGroup(
                 name = groupName,
                 description = description
             )
-
             val groupId = groupDao.insert(group)
 
-            // Add members to the group
             memberNames.forEach { memberName ->
                 val member = GroupMember(
                     groupId = groupId,
@@ -642,18 +594,15 @@ class AddGroupExpenseViewModel(application: Application) : AndroidViewModel(appl
                 groupMemberDao.insert(member)
             }
 
-            // Notify that group is created
             _groupCreated.value = groupId
         }
     }
 
     fun loadGroupMembers(groupId: Long) {
-        viewModelScope.launch {
-            // Load members and update the LiveData
-            groupMemberDao.getGroupMembers(groupId).observeForever { members ->
-                _groupMembers.value = members
-            }
-        }
+        currentMembersLiveData?.removeObserver(membersObserver)
+        val liveData = groupMemberDao.getGroupMembers(groupId)
+        currentMembersLiveData = liveData
+        liveData.observeForever(membersObserver)
     }
 
     fun addGroupExpense(
@@ -661,17 +610,17 @@ class AddGroupExpenseViewModel(application: Application) : AndroidViewModel(appl
         title: String,
         amount: Double,
         categoryId: Long,
+        date: Date = Date(),
         notes: String?,
         receiptPath: String?,
         splitAmong: List<Long>
     ) {
         viewModelScope.launch {
-            // Create the expense
             val expense = Expense(
                 title = title,
                 amount = amount,
                 categoryId = categoryId,
-                date = Date(),
+                date = date,
                 notes = notes,
                 receiptImagePath = receiptPath,
                 isPersonal = false,
@@ -681,7 +630,6 @@ class AddGroupExpenseViewModel(application: Application) : AndroidViewModel(appl
 
             val expenseId = expenseDao.insert(expense)
 
-            // Create splits for each member
             val splitAmount = amount / splitAmong.size
             val splits = splitAmong.map { memberId ->
                 ExpenseSplit(
@@ -694,5 +642,10 @@ class AddGroupExpenseViewModel(application: Application) : AndroidViewModel(appl
 
             expenseSplitDao.insertAll(splits)
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        currentMembersLiveData?.removeObserver(membersObserver)
     }
 }

@@ -46,27 +46,80 @@
                         android:text="Group description"
                         android:textSize="16sp" />
 
-                    <TextView
-                        android:id="@+id/tvMemberCount"
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="0 members"
-                        android:textSize="14sp"
-                        android:textColor="@android:color/darker_gray"
-                        android:layout_marginTop="8dp" />
+                        android:layout_marginTop="8dp"
+                        android:gravity="bottom"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/tvMemberCount"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="0 members"
+                            android:textColor="@android:color/darker_gray"
+                            android:textSize="14sp" />
+
+                        <LinearLayout
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:gravity="end"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:id="@+id/tvGroupTotalExpenses"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="Group Total: ₱0.00"
+                                android:textColor="@color/colorPrimary"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvGroupTotalPaid"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="Paid: ₱0.00"
+                                android:textColor="@android:color/holo_green_dark"
+                                android:textSize="13sp"
+                                android:textStyle="bold" />
+
+                        </LinearLayout>
+
+                    </LinearLayout>
 
                 </LinearLayout>
 
             </com.google.android.material.card.MaterialCardView>
 
-            <!-- Expenses Section -->
-            <TextView
+            <!-- Expenses Section Header + Add Expense Button -->
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="Expense"
-                android:textSize="18sp"
-                android:textStyle="bold"
-                android:layout_marginBottom="8dp" />
+                android:layout_marginBottom="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Expenses"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnAddExpense"
+                    style="@style/Widget.Material3.Button.TonalButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Add Expense"
+                    app:icon="@android:drawable/ic_input_add" />
+
+            </LinearLayout>
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvExpenses"
@@ -94,29 +147,29 @@
                         android:id="@+id/tvReceiptLabel"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
                         android:text="Receipt"
-                        android:textStyle="bold"
                         android:textSize="16sp"
-                        android:layout_marginBottom="8dp" />
+                        android:textStyle="bold" />
 
                     <ImageView
                         android:id="@+id/ivReceiptImage"
                         android:layout_width="match_parent"
                         android:layout_height="200dp"
-                        android:scaleType="centerCrop"
                         android:background="#F5F5F5"
-                        android:foreground="?android:attr/selectableItemBackground"
                         android:clickable="true"
-                        android:focusable="true" />
+                        android:focusable="true"
+                        android:foreground="?android:attr/selectableItemBackground"
+                        android:scaleType="centerCrop" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Tap to view full size"
-                        android:textSize="12sp"
-                        android:textColor="#666666"
+                        android:layout_marginTop="4dp"
                         android:gravity="center"
-                        android:layout_marginTop="4dp" />
+                        android:text="Tap to view full size"
+                        android:textColor="#666666"
+                        android:textSize="12sp" />
 
                 </LinearLayout>
 
@@ -126,11 +179,11 @@
                 android:id="@+id/tvNoExpenses"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="No expenses yet"
-                android:textSize="16sp"
-                android:textColor="@android:color/darker_gray"
                 android:gravity="center"
                 android:padding="32dp"
+                android:text="No expenses yet\nTap '+ Add Expense' above to split a bill"
+                android:textColor="@android:color/darker_gray"
+                android:textSize="16sp"
                 android:visibility="gone" />
 
             <!-- Payment Progress Section -->
@@ -151,16 +204,16 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginBottom="8dp"
                         android:text="Payment Progress"
                         android:textSize="16sp"
-                        android:textStyle="bold"
-                        android:layout_marginBottom="8dp" />
+                        android:textStyle="bold" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:layout_marginBottom="8dp">
+                        android:layout_marginBottom="8dp"
+                        android:orientation="horizontal">
 
                         <TextView
                             android:id="@+id/tvProgressLabel"
@@ -168,8 +221,8 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:text="0 of 0 members settled"
-                            android:textSize="14sp"
-                            android:textColor="@android:color/darker_gray" />
+                            android:textColor="@android:color/darker_gray"
+                            android:textSize="14sp" />
 
                         <TextView
                             android:id="@+id/tvProgressPercentage"
@@ -188,8 +241,8 @@
                         android:layout_height="8dp"
                         android:max="100"
                         android:progress="0"
-                        android:progressTint="@android:color/holo_green_dark"
-                        android:progressBackgroundTint="@android:color/darker_gray" />
+                        android:progressBackgroundTint="@android:color/darker_gray"
+                        android:progressTint="@android:color/holo_green_dark" />
 
                 </LinearLayout>
 
@@ -199,11 +252,11 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="8dp"
                 android:text="Members"
                 android:textSize="18sp"
-                android:textStyle="bold"
-                android:layout_marginTop="16dp"
-                android:layout_marginBottom="8dp" />
+                android:textStyle="bold" />
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/rvMembers"
@@ -214,19 +267,19 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
+                android:layout_marginBottom="8dp"
                 android:gravity="center_vertical"
-                android:layout_marginBottom="8dp">
+                android:orientation="horizontal">
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnAddMember"
                     style="@style/Widget.Material3.Button.TextButton"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="+ Add Member"
-                    android:textColor="@color/colorPrimary"
                     android:drawableStart="@drawable/ic_person_add"
-                    android:drawableTint="@color/colorPrimary" />
+                    android:drawableTint="@color/colorPrimary"
+                    android:text="+ Add Member"
+                    android:textColor="@color/colorPrimary" />
             </LinearLayout>
 
         </LinearLayout>

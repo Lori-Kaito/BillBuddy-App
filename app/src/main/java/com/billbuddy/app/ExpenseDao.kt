@@ -19,13 +19,13 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE id = :id")
     suspend fun getExpenseById(id: Long): Expense?
 
-    @Query("SELECT * FROM expenses WHERE isPersonal = 0 ORDER BY date DESC")
+    @Query("SELECT * FROM expenses WHERE isPersonal = 0 ORDER BY date DESC, id DESC")
     fun getAllGroupExpenses(): LiveData<List<Expense>>
 
     @Query("SELECT * FROM expenses WHERE isPersonal = 1 ORDER BY date DESC")
     fun getAllPersonalExpenses(): LiveData<List<Expense>>
 
-    @Query("SELECT * FROM expenses WHERE groupId = :groupId ORDER BY date DESC")
+    @Query("SELECT * FROM expenses WHERE groupId = :groupId ORDER BY date DESC, id DESC")
     fun getGroupExpenses(groupId: Long): LiveData<List<Expense>>
 
     @Query("SELECT * FROM expenses WHERE groupId = :groupId")
@@ -34,7 +34,6 @@ interface ExpenseDao {
     @Query("SELECT SUM(amount) FROM expenses WHERE isPersonal = 1")
     fun getTotalPersonalExpenses(): LiveData<Double?>
 
-    // Get total group spending across all groups
     @Query("SELECT SUM(amount) FROM expenses WHERE isPersonal = 0")
     fun getTotalGroupSpending(): LiveData<Double?>
 
@@ -87,7 +86,6 @@ interface ExpenseDao {
 """)
     fun getPersonalExpensesByCategoryWithDetails(categoryId: Long): LiveData<List<ExpenseWithDetails>>
 
-    // Get unique years from personal expenses
     @Query("""
         SELECT DISTINCT CAST(strftime('%Y', date/1000, 'unixepoch') AS TEXT) as year 
         FROM expenses 
@@ -99,7 +97,6 @@ interface ExpenseDao {
     """)
     suspend fun getAvailableYears(): List<String>
 
-    // Get expenses for specific year and period
     @Query("""
         SELECT e.*, c.name as categoryName, c.icon as categoryIcon, c.color as categoryColor
         FROM expenses e
@@ -115,7 +112,6 @@ interface ExpenseDao {
         endDate: Date
     ): LiveData<List<ExpenseWithDetails>>
 
-    // Get total expenses for specific year and period
     @Query("""
         SELECT SUM(amount) 
         FROM expenses 
@@ -129,7 +125,6 @@ interface ExpenseDao {
         endDate: Date
     ): LiveData<Double?>
 
-    // Get category breakdown for specific year and period
     @Query("""
         SELECT SUM(amount) as total, categoryId, c.name as categoryName, c.color as categoryColor
         FROM expenses e
@@ -147,7 +142,6 @@ interface ExpenseDao {
     ): LiveData<List<CategoryExpenseSum>>
 }
 
-// Data classes for complex queries
 data class CategoryExpenseSum(
     val total: Double,
     val categoryId: Long,
@@ -175,7 +169,6 @@ interface CategoryDao {
 
     @Query("SELECT * FROM categories ORDER BY name")
     suspend fun getAllCategoriesSync(): List<Category>
-
 }
 
 @Dao
@@ -202,7 +195,6 @@ interface GroupDao {
     @Query("SELECT * FROM groups ORDER BY createdAt DESC")
     fun getGroupsWithDetails(): LiveData<List<ExpenseGroup>>
 
-    // Methods for calculations
     @Query("SELECT COUNT(*) FROM group_members WHERE groupId = :groupId")
     suspend fun getMemberCount(groupId: Long): Int
 
@@ -285,7 +277,30 @@ interface ExpenseSplitDao {
     """)
     fun getGroupMemberBalances(groupId: Long): LiveData<List<MemberBalance>>
 
-    // Method for marking member splits as paid
+    // Balances strictly for a single focused expense
+    @Query("""
+        SELECT gm.id as memberId, gm.name as memberName,
+        COALESCE(SUM(CASE WHEN es.isPaid = 0 THEN es.amount ELSE 0 END), 0) as owedAmount,
+        COALESCE(SUM(CASE WHEN es.isPaid = 1 THEN es.amount ELSE 0 END), 0) as paidAmount
+        FROM group_members gm
+        LEFT JOIN expense_splits es ON gm.id = es.memberId AND es.expenseId = :expenseId
+        WHERE gm.groupId = :groupId
+        GROUP BY gm.id
+    """)
+    fun getMemberBalancesForExpense(groupId: Long, expenseId: Long): LiveData<List<MemberBalance>>
+
+    @Query("""
+        SELECT COALESCE(SUM(es.amount), 0.0)
+        FROM expense_splits es
+        INNER JOIN expenses e ON es.expenseId = e.id
+        WHERE e.groupId = :groupId AND e.isPersonal = 0 AND es.isPaid = 1
+    """)
+    fun getGroupTotalPaidAmount(groupId: Long): LiveData<Double>
+
+    // Update payment status strictly for one member on one focused expense
+    @Query("UPDATE expense_splits SET isPaid = :isPaid, paidAt = :paidAt WHERE expenseId = :expenseId AND memberId = :memberId")
+    suspend fun markMemberSplitAsPaidForExpense(expenseId: Long, memberId: Long, isPaid: Boolean, paidAt: Date?)
+
     @Query("UPDATE expense_splits SET isPaid = :isPaid, paidAt = :paidAt WHERE memberId = :memberId")
     suspend fun markAllMemberSplitsAsPaid(memberId: Long, isPaid: Boolean, paidAt: Date?)
 
