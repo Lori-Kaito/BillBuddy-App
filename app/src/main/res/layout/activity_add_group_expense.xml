@@ -124,6 +124,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
+                        android:gravity="center_vertical"
                         android:orientation="horizontal">
 
                         <com.google.android.material.button.MaterialButton
@@ -133,8 +134,15 @@
                             android:layout_height="wrap_content"
                             android:layout_marginEnd="8dp"
                             android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
                             android:text="Upload Receipt"
-                            app:icon="@drawable/ic_receipt" />
+                            app:icon="@drawable/ic_receipt"
+                            app:iconGravity="textStart"
+                            app:iconPadding="6dp"
+                            app:iconSize="18dp" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnScanText"
@@ -142,8 +150,15 @@
                             android:layout_height="wrap_content"
                             android:layout_marginStart="8dp"
                             android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:paddingStart="10dp"
+                            android:paddingEnd="10dp"
                             android:text="Scan Text"
-                            app:icon="@drawable/ic_scan" />
+                            app:icon="@drawable/ic_scan"
+                            app:iconGravity="textStart"
+                            app:iconPadding="6dp"
+                            app:iconSize="18dp" />
 
                     </LinearLayout>
 
