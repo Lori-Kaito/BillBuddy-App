@@ -73,6 +73,17 @@ class AddGroupExpenseActivity : AppCompatActivity() {
         }
     }
 
+    private val pickImageLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        uri?.let { selectedUri ->
+            copyUriToLocalReceiptFile(selectedUri)?.let { savedPath ->
+                displayImage(savedPath)
+                binding.btnScanText.isEnabled = true
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityAddGroupExpenseBinding.inflate(layoutInflater)
@@ -127,8 +138,16 @@ class AddGroupExpenseActivity : AppCompatActivity() {
         updateDateDisplay()
         setupAmountWatcher()
 
-        binding.btnCaptureReceipt.setOnClickListener {
+        binding.llCameraPrompt.setOnClickListener {
             checkCameraPermission()
+        }
+
+        binding.ivReceiptPreview.setOnClickListener {
+            showReplaceReceiptDialog()
+        }
+
+        binding.btnUploadReceipt.setOnClickListener {
+            pickImageLauncher.launch("image/*")
         }
 
         binding.btnScanText.setOnClickListener {
@@ -144,9 +163,35 @@ class AddGroupExpenseActivity : AppCompatActivity() {
         binding.btnSaveExpense.setOnClickListener {
             saveGroupExpense()
         }
+    }
 
-        binding.llCameraPrompt.setOnClickListener {
-            checkCameraPermission()
+    private fun showReplaceReceiptDialog() {
+        val options = arrayOf("Retake Photo (Camera)", "Upload Different Image")
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Replace Receipt Photo")
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    checkCameraPermission()
+                } else {
+                    pickImageLauncher.launch("image/*")
+                }
+            }
+            .show()
+    }
+
+    private fun copyUriToLocalReceiptFile(uri: Uri): String? {
+        return try {
+            val destinationFile = createImageFile()
+            contentResolver.openInputStream(uri)?.use { input ->
+                destinationFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            destinationFile.absolutePath
+        } catch (e: IOException) {
+            e.printStackTrace()
+            Toast.makeText(this, "Error loading selected image", Toast.LENGTH_SHORT).show()
+            null
         }
     }
 
@@ -603,7 +648,7 @@ class AddGroupExpenseActivity : AppCompatActivity() {
         }
 
         if (image == null) {
-            Toast.makeText(this, "Please capture an image first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Please capture or upload an image first", Toast.LENGTH_SHORT).show()
             return
         }
 

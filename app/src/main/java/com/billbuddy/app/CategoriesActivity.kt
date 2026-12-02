@@ -1,11 +1,26 @@
 package com.billbuddy.app
 
-import android.content.Intent
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.os.Build
 import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -14,7 +29,12 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.billbuddy.app.databinding.ActivityCategoriesBinding
 import com.billbuddy.app.databinding.ItemCategoryBinding
-import com.billbuddy.app.databinding.ItemExpenseSummaryBinding
+import com.billbuddy.app.databinding.ItemPersonalExpenseBinding
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import java.io.File
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.*
@@ -45,10 +65,8 @@ class CategoriesActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (isShowingExpenses) {
-                    // Go back to categories list
                     showCategoriesList()
                 } else {
-                    // Exit activity
                     finish()
                 }
             }
@@ -59,25 +77,26 @@ class CategoriesActivity : AppCompatActivity() {
         setSupportActionBar(binding.toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
-        // Setup categories adapter
         categoriesAdapter = CategoriesAdapter { category ->
             showCategoryExpenses(category)
         }
 
-        // Setup expenses adapter with click listener
-        expensesAdapter = CategoryExpensesAdapter { expense ->
-            openReceiptViewer(expense)
-        }
+        expensesAdapter = CategoryExpensesAdapter(
+            onExpenseClick = { expense ->
+                showExpenseDetails(expense)
+            },
+            onMarkPaidClick = { expense ->
+                confirmMarkInstallmentPaid(expense)
+            }
+        )
 
         binding.rvCategories.layoutManager = LinearLayoutManager(this)
         binding.rvCategories.adapter = categoriesAdapter
 
-        // Initially show categories
         showCategoriesList()
     }
 
     private fun observeData() {
-        // Check if categoriesWithStats exists, fallback to regular categories
         try {
             viewModel.categoriesWithStats.observe(this) { categoriesWithStats ->
                 if (categoriesWithStats != null) {
@@ -85,7 +104,6 @@ class CategoriesActivity : AppCompatActivity() {
                 }
             }
         } catch (e: Exception) {
-            // If categoriesWithStats doesn't exist, create it from regular categories
             viewModel.categories.observe(this) { categories ->
                 val categoriesWithStats = categories.map { category ->
                     CategoryWithStats(
@@ -143,7 +161,6 @@ class CategoriesActivity : AppCompatActivity() {
             .start()
     }
 
-
     private fun showCategoryExpenses(category: CategoryWithStats) {
         try {
             binding.rvCategories.animate()
@@ -151,13 +168,11 @@ class CategoriesActivity : AppCompatActivity() {
                 .alpha(0f)
                 .setDuration(150)
                 .withEndAction {
-                    // Switch content
                     isShowingExpenses = true
                     currentCategoryName = category.name
                     binding.rvCategories.adapter = expensesAdapter
                     supportActionBar?.title = category.name
                     viewModel.loadExpensesForCategory(category.id)
-
 
                     binding.rvCategories.translationX = binding.rvCategories.width.toFloat()
                     binding.rvCategories.animate()
@@ -172,70 +187,529 @@ class CategoriesActivity : AppCompatActivity() {
         }
     }
 
-    // Open receipt viewer for selected expense
-    private fun openReceiptViewer(expense: ExpenseWithDetails) {
-        try {
-            // Validate expense data before creating intent
-            val title = expense.title ?: "Unknown Expense"
-            val amount = expense.amount
-            val date = expense.date?.time ?: System.currentTimeMillis()
-            val category = expense.categoryName ?: "Unknown Category"
-            val receiptPath = expense.receiptImagePath
+    private fun confirmMarkInstallmentPaid(expense: ExpenseWithDetails) {
+        val nextNumber = expense.paidInstallments + 1
+        val remainingAfter = (expense.totalInstallments - nextNumber).coerceAtLeast(0)
+        val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "year(s)" else "month(s)"
+        val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
 
-            val intent = Intent(this, ReceiptViewerActivity::class.java).apply {
-                putExtra(ReceiptViewerActivity.EXTRA_EXPENSE_TITLE, title)
-                putExtra(ReceiptViewerActivity.EXTRA_EXPENSE_AMOUNT, amount)
-                putExtra(ReceiptViewerActivity.EXTRA_EXPENSE_DATE, date)
-                putExtra(ReceiptViewerActivity.EXTRA_EXPENSE_CATEGORY, category)
-                putExtra(ReceiptViewerActivity.EXTRA_RECEIPT_PATH, receiptPath)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Record Loan Payment")
+            .setMessage(
+                "Mark payment #$nextNumber of ${expense.totalInstallments} (${format.format(expense.amount)}) as paid for '${expense.title}'?\n\n" +
+                        if (remainingAfter > 0) "$remainingAfter $unitLabel remaining." else "This completes the loan!"
+            )
+            .setPositiveButton("Mark Paid") { _, _ ->
+                viewModel.markNextInstallmentPaid(expense)
+                Toast.makeText(
+                    this,
+                    if (remainingAfter > 0) "Payment #$nextNumber recorded ($remainingAfter left)" else "Loan fully paid!",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showExpenseDetails(expense: ExpenseWithDetails) {
+        val dialogView = createExpenseDetailsView(expense)
+
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle("Expense Details")
+            .setView(dialogView)
+            .setPositiveButton("Close") { dialog, _ ->
+                dialog.dismiss()
+            }
+            .setNegativeButton("Delete") { dialog, _ ->
+                dialog.dismiss()
+                showDeleteConfirmation(expense)
             }
 
-            // Check if ReceiptViewerActivity exists before starting
-            if (intent.resolveActivity(packageManager) != null) {
-                startActivity(intent)
+        if (expense.isLoan) {
+            builder.setNeutralButton("Edit Loan") { dialog, _ ->
+                dialog.dismiss()
+                showEditLoanDialog(expense)
+            }
+        }
+
+        builder.create().show()
+    }
+
+    private fun createExpenseDetailsView(expense: ExpenseWithDetails): View {
+        val context = this
+        val layout = LinearLayout(context)
+        layout.orientation = LinearLayout.VERTICAL
+        layout.setPadding(24, 16, 24, 16)
+
+        val titleLabel = TextView(context)
+        titleLabel.text = "Title"
+        titleLabel.textSize = 14f
+        titleLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
+        layout.addView(titleLabel)
+
+        val titleValue = TextView(context)
+        titleValue.text = expense.title
+        titleValue.textSize = 18f
+        titleValue.setTypeface(null, android.graphics.Typeface.BOLD)
+        titleValue.setPadding(0, 8, 0, 16)
+        layout.addView(titleValue)
+
+        val amountLabel = TextView(context)
+        amountLabel.text = if (expense.isLoan) "Installment Amount" else "Amount"
+        amountLabel.textSize = 14f
+        amountLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
+        layout.addView(amountLabel)
+
+        val amountValue = TextView(context)
+        val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+        amountValue.text = format.format(expense.amount)
+        amountValue.textSize = 20f
+        amountValue.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
+        amountValue.setTypeface(null, android.graphics.Typeface.BOLD)
+        amountValue.setPadding(0, 8, 0, 16)
+        layout.addView(amountValue)
+
+        if (expense.isLoan && expense.totalInstallments > 0) {
+            val remaining = (expense.totalInstallments - expense.paidInstallments).coerceAtLeast(0)
+            val freqLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Yearly / Annual" else "Monthly"
+            val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "year(s)" else "month(s)"
+            val remainingBalance = format.format(remaining * expense.amount)
+            val dateFormat = SimpleDateFormat("MMMM dd, yyyy", Locale.US)
+
+            val loanLabel = TextView(context)
+            loanLabel.text = "Loan Schedule ($freqLabel)"
+            loanLabel.textSize = 14f
+            loanLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
+            layout.addView(loanLabel)
+
+            val loanValue = TextView(context)
+            val dueText = expense.nextDueDate?.let { "\nNext Due Date: ${dateFormat.format(it)}" } ?: "\nStatus: Completed"
+            loanValue.text =
+                "Paid: ${expense.paidInstallments} of ${expense.totalInstallments} $unitLabel\n" +
+                        "Remaining: $remaining $unitLabel ($remainingBalance left)" +
+                        dueText
+            loanValue.textSize = 15f
+            loanValue.setPadding(0, 8, 0, 16)
+            layout.addView(loanValue)
+        }
+
+        val categoryLabel = TextView(context)
+        categoryLabel.text = "Category"
+        categoryLabel.textSize = 14f
+        categoryLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
+        layout.addView(categoryLabel)
+
+        val categoryValue = TextView(context)
+        categoryValue.text = expense.categoryName
+        categoryValue.textSize = 16f
+        categoryValue.setPadding(0, 8, 0, 16)
+        layout.addView(categoryValue)
+
+        val dateLabel = TextView(context)
+        dateLabel.text = if (expense.isLoan) "Start Date" else "Date"
+        dateLabel.textSize = 14f
+        dateLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
+        layout.addView(dateLabel)
+
+        val dateValue = TextView(context)
+        val dateFormat = SimpleDateFormat("MMMM dd, yyyy", Locale.US)
+        dateValue.text = dateFormat.format(expense.date)
+        dateValue.textSize = 16f
+        dateValue.setPadding(0, 8, 0, 16)
+        layout.addView(dateValue)
+
+        if (!expense.notes.isNullOrBlank()) {
+            val notesLabel = TextView(context)
+            notesLabel.text = "Notes"
+            notesLabel.textSize = 14f
+            notesLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
+            layout.addView(notesLabel)
+
+            val notesValue = TextView(context)
+            notesValue.text = expense.notes
+            notesValue.textSize = 16f
+            notesValue.setPadding(0, 8, 0, 16)
+            layout.addView(notesValue)
+        }
+
+        if (!expense.receiptImagePath.isNullOrBlank()) {
+            try {
+                val file = File(expense.receiptImagePath)
+                if (file.exists()) {
+                    val receiptLabel = TextView(context)
+                    receiptLabel.text = "Receipt"
+                    receiptLabel.textSize = 14f
+                    receiptLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
+                    layout.addView(receiptLabel)
+
+                    val receiptClickHint = TextView(context)
+                    receiptClickHint.text = "Tap to view full size"
+                    receiptClickHint.textSize = 12f
+                    receiptClickHint.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
+                    receiptClickHint.setPadding(0, 4, 0, 8)
+                    layout.addView(receiptClickHint)
+
+                    val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        val source = ImageDecoder.createSource(file)
+                        ImageDecoder.decodeBitmap(source)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        BitmapFactory.decodeFile(file.absolutePath)
+                    }
+
+                    if (bitmap != null) {
+                        val receiptImage = ImageView(context)
+                        receiptImage.setImageBitmap(bitmap)
+                        receiptImage.scaleType = ImageView.ScaleType.CENTER_CROP
+                        receiptImage.adjustViewBounds = true
+
+                        val layoutParams = LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            400
+                        )
+                        layoutParams.setMargins(0, 0, 0, 16)
+                        receiptImage.layoutParams = layoutParams
+
+                        receiptImage.isClickable = true
+                        receiptImage.isFocusable = true
+
+                        receiptImage.setOnClickListener {
+                            showFullSizeReceipt(expense.receiptImagePath)
+                        }
+
+                        layout.addView(receiptImage)
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+
+        return layout
+    }
+
+    private fun showFullSizeReceipt(imagePath: String) {
+        try {
+            val file = File(imagePath)
+            if (!file.exists()) {
+                Toast.makeText(this, "Receipt image not found", Toast.LENGTH_SHORT).show()
+                return
+            }
+
+            val dialogView = layoutInflater.inflate(R.layout.dialog_receipt_viewer, null)
+            val imageView = dialogView.findViewById<ImageView>(R.id.ivFullReceipt)
+            val closeButton = dialogView.findViewById<View>(R.id.btnCloseReceipt)
+
+            val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val source = ImageDecoder.createSource(file)
+                ImageDecoder.decodeBitmap(source)
             } else {
-                // Show expense details in a simple dialog
-                showExpenseDetailsDialog(expense)
+                @Suppress("DEPRECATION")
+                BitmapFactory.decodeFile(file.absolutePath)
+            }
+
+            if (bitmap != null) {
+                imageView.setImageBitmap(bitmap)
+
+                val dialog = MaterialAlertDialogBuilder(this)
+                    .setView(dialogView)
+                    .create()
+
+                closeButton.setOnClickListener {
+                    dialog.dismiss()
+                }
+
+                dialog.show()
+            } else {
+                Toast.makeText(this, "Failed to load receipt image", Toast.LENGTH_SHORT).show()
             }
         } catch (e: Exception) {
             e.printStackTrace()
-            // Show expense details in a simple dialog
-            showExpenseDetailsDialog(expense)
+            Toast.makeText(this, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
-    // Expense details dialog if ReceiptViewerActivity fails
-    private fun showExpenseDetailsDialog(expense: ExpenseWithDetails) {
-        try {
-            val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
-            val dateFormat = SimpleDateFormat("MMMM dd, yyyy", Locale.US)
+    private fun showEditLoanDialog(expense: ExpenseWithDetails) {
+        val context = this
+        val density = resources.displayMetrics.density
+        val pad = (16 * density).toInt()
 
-            val title = expense.title ?: "Unknown Expense"
-            val amount = format.format(expense.amount)
-            val date = dateFormat.format(expense.date ?: Date())
-            val category = expense.categoryName ?: "Unknown Category"
-
-            val message = """
-                Amount: $amount
-                Date: $date
-                Category: $category
-                ${if (!expense.receiptImagePath.isNullOrBlank()) "\n✓ Has receipt image" else "\n✗ No receipt image"}
-            """.trimIndent()
-
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(message)
-                .setPositiveButton("OK", null)
-                .show()
-        } catch (e: Exception) {
-            e.printStackTrace()
-            // Ultimate fallback
-            androidx.appcompat.app.AlertDialog.Builder(this)
-                .setTitle("Expense Details")
-                .setMessage("Unable to load expense details")
-                .setPositiveButton("OK", null)
-                .show()
+        val scrollView = ScrollView(context)
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (8 * density).toInt(), pad, (8 * density).toInt())
         }
+        scrollView.addView(container)
+
+        val tilTitle = TextInputLayout(context).apply {
+            hint = "Loan / Rent Title"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etTitle = TextInputEditText(context).apply {
+            setText(expense.title)
+            inputType = InputType.TYPE_CLASS_TEXT
+        }
+        tilTitle.addView(etTitle)
+        container.addView(tilTitle)
+
+        val tilAmount = TextInputLayout(context).apply {
+            hint = "Amount Per Payment (₱)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etAmount = TextInputEditText(context).apply {
+            setText(String.format(Locale.US, "%.2f", expense.amount))
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        tilAmount.addView(etAmount)
+        container.addView(tilAmount)
+
+        val tvFreqLabel = TextView(context).apply {
+            text = "Payment Frequency"
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
+        }
+        container.addView(tvFreqLabel)
+
+        val rbMonthly = RadioButton(context).apply {
+            id = View.generateViewId()
+            text = "Monthly"
+        }
+        val rbYearly = RadioButton(context).apply {
+            id = View.generateViewId()
+            text = "Yearly / Annual"
+        }
+        val rgFrequency = RadioGroup(context).apply {
+            orientation = RadioGroup.HORIZONTAL
+            addView(rbMonthly)
+            addView(rbYearly)
+            check(if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) rbYearly.id else rbMonthly.id)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        container.addView(rgFrequency)
+
+        val tvPaidLabel = TextView(context).apply {
+            text = "Payments Made (Paid)"
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
+        }
+        container.addView(tvPaidLabel)
+
+        val paidRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+
+        val btnMinusPaid = MaterialButton(context).apply {
+            text = "-"
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, 0)
+            minWidth = 0
+            minimumWidth = 0
+            layoutParams = LinearLayout.LayoutParams(
+                (48 * density).toInt(),
+                (48 * density).toInt()
+            )
+        }
+
+        val etPaidCount = TextInputEditText(context).apply {
+            setText(expense.paidInstallments.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = (8 * density).toInt()
+                marginEnd = (8 * density).toInt()
+            }
+        }
+
+        val btnPlusPaid = MaterialButton(context).apply {
+            text = "+"
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, 0)
+            minWidth = 0
+            minimumWidth = 0
+            layoutParams = LinearLayout.LayoutParams(
+                (48 * density).toInt(),
+                (48 * density).toInt()
+            )
+        }
+
+        paidRow.addView(btnMinusPaid)
+        paidRow.addView(etPaidCount)
+        paidRow.addView(btnPlusPaid)
+        container.addView(paidRow)
+
+        val tilTotal = TextInputLayout(context).apply {
+            hint = "Total Payments (Months / Years)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etTotalCount = TextInputEditText(context).apply {
+            setText(expense.totalInstallments.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        tilTotal.addView(etTotalCount)
+        container.addView(tilTotal)
+
+        val tvPreview = TextView(context).apply {
+            textSize = 13f
+            setTextColor(ContextCompat.getColor(context, R.color.colorPrimary))
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        container.addView(tvPreview)
+
+        fun refreshPreview() {
+            val total = (etTotalCount.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
+            val paid = (etPaidCount.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
+            val amt = etAmount.text.toString().toDoubleOrNull() ?: 0.0
+            val freq = if (rgFrequency.checkedRadioButtonId == rbYearly.id) {
+                LoanScheduler.FREQ_YEARLY
+            } else {
+                LoanScheduler.FREQ_MONTHLY
+            }
+            val unitLabel = if (freq == LoanScheduler.FREQ_YEARLY) "year(s)" else "month(s)"
+
+            if (total <= 0) {
+                tvPreview.text = "Enter at least 1 total payment"
+                return
+            }
+
+            val clampedPaid = paid.coerceAtMost(total)
+            val remaining = total - clampedPaid
+            val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+            val nextDue = LoanScheduler.calculateNextDueDate(expense.date, freq, clampedPaid, total)
+
+            if (nextDue != null) {
+                val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+                tvPreview.text =
+                    "Remaining: $remaining of $total $unitLabel (${format.format(remaining * amt)} left)\nNext due: ${dateFormat.format(nextDue)}"
+            } else {
+                tvPreview.text = "Completed ($total of $total $unitLabel paid)"
+            }
+        }
+
+        btnMinusPaid.setOnClickListener {
+            val current = etPaidCount.text.toString().toIntOrNull() ?: 0
+            if (current > 0) {
+                etPaidCount.setText((current - 1).toString())
+            }
+        }
+
+        btnPlusPaid.setOnClickListener {
+            val current = etPaidCount.text.toString().toIntOrNull() ?: 0
+            val maxTotal = etTotalCount.text.toString().toIntOrNull() ?: Int.MAX_VALUE
+            if (current < maxTotal) {
+                etPaidCount.setText((current + 1).toString())
+            }
+        }
+
+        val watcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                refreshPreview()
+            }
+        }
+        etPaidCount.addTextChangedListener(watcher)
+        etTotalCount.addTextChangedListener(watcher)
+        etAmount.addTextChangedListener(watcher)
+        rgFrequency.setOnCheckedChangeListener { _, _ -> refreshPreview() }
+        refreshPreview()
+
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle("Edit Loan Progress")
+            .setView(scrollView)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+
+        dialog.show()
+
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val newTitle = etTitle.text.toString().trim()
+            val newAmount = etAmount.text.toString().toDoubleOrNull()
+            val newTotal = etTotalCount.text.toString().toIntOrNull() ?: 0
+            val newPaid = etPaidCount.text.toString().toIntOrNull() ?: -1
+            val newFreq = if (rgFrequency.checkedRadioButtonId == rbYearly.id) {
+                LoanScheduler.FREQ_YEARLY
+            } else {
+                LoanScheduler.FREQ_MONTHLY
+            }
+
+            when {
+                newTitle.isEmpty() -> {
+                    etTitle.error = "Title is required"
+                }
+                newAmount == null || newAmount <= 0 -> {
+                    etAmount.error = "Enter a valid amount"
+                }
+                newTotal <= 0 -> {
+                    etTotalCount.error = "Total must be at least 1"
+                }
+                newPaid < 0 || newPaid > newTotal -> {
+                    etPaidCount.error = "Must be between 0 and $newTotal"
+                }
+                else -> {
+                    viewModel.updateLoanDetails(
+                        expense = expense,
+                        newTitle = newTitle,
+                        newAmount = newAmount,
+                        newFrequency = newFreq,
+                        newTotalInstallments = newTotal,
+                        newPaidInstallments = newPaid
+                    )
+                    Toast.makeText(context, "Loan updated", Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                }
+            }
+        }
+    }
+
+    private fun showDeleteConfirmation(expense: ExpenseWithDetails) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Delete Expense")
+            .setMessage("Are you sure you want to delete '${expense.title}'?")
+            .setPositiveButton("Delete") { _, _ ->
+                val expenseToDelete = Expense(
+                    id = expense.id,
+                    title = expense.title,
+                    amount = expense.amount,
+                    categoryId = expense.categoryId,
+                    date = expense.date,
+                    notes = expense.notes,
+                    receiptImagePath = expense.receiptImagePath,
+                    isPersonal = expense.isPersonal,
+                    groupId = expense.groupId,
+                    paidById = expense.paidById,
+                    createdAt = expense.createdAt,
+                    updatedAt = expense.updatedAt,
+                    isLoan = expense.isLoan,
+                    loanFrequency = expense.loanFrequency,
+                    totalInstallments = expense.totalInstallments,
+                    paidInstallments = expense.paidInstallments,
+                    nextDueDate = expense.nextDueDate
+                )
+                viewModel.deleteExpense(expenseToDelete)
+                Toast.makeText(this, "Expense deleted", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
@@ -253,7 +727,6 @@ class CategoriesActivity : AppCompatActivity() {
     }
 }
 
-// Categories Adapter with colored icons
 class CategoriesAdapter(
     private val onCategoryClick: (CategoryWithStats) -> Unit
 ) : RecyclerView.Adapter<CategoriesAdapter.CategoryViewHolder>() {
@@ -291,7 +764,6 @@ class CategoriesAdapter(
                 val position = bindingAdapterPosition
                 if (position != RecyclerView.NO_POSITION && position < categories.size) {
                     try {
-                        // Add click animation
                         animateClick {
                             onCategoryClick(categories[position])
                         }
@@ -303,7 +775,6 @@ class CategoriesAdapter(
         }
 
         private fun animateClick(onAnimationEnd: () -> Unit) {
-            // Icon bounce animation
             binding.ivCategoryIcon.animate()
                 .scaleX(1.2f)
                 .scaleY(1.2f)
@@ -317,7 +788,6 @@ class CategoriesAdapter(
                 }
                 .start()
 
-            // Card scale animation
             binding.root.animate()
                 .scaleX(0.98f)
                 .scaleY(0.98f)
@@ -348,7 +818,6 @@ class CategoriesAdapter(
                     binding.tvCategoryStats.visibility = View.VISIBLE
                 }
 
-                // Set icon and color for category
                 val iconRes = getCategoryIconResource(category.name ?: "")
                 val iconColor = getCategoryColor(category.name ?: "")
 
@@ -373,10 +842,7 @@ class CategoriesAdapter(
                 "shopping" -> R.drawable.ic_shopping_bag
                 "utilities", "utility" -> R.drawable.ic_home
                 "others", "other" -> R.drawable.ic_category
-                else -> {
-                    println("DEBUG: Unknown category: '$categoryName'")
-                    R.drawable.ic_category
-                }
+                else -> R.drawable.ic_category
             }
         }
 
@@ -397,9 +863,9 @@ class CategoriesAdapter(
     }
 }
 
-// Category Expenses Adapter
 class CategoryExpensesAdapter(
-    private val onExpenseClick: (ExpenseWithDetails) -> Unit = {}
+    private val onExpenseClick: (ExpenseWithDetails) -> Unit = {},
+    private val onMarkPaidClick: (ExpenseWithDetails) -> Unit = {}
 ) : RecyclerView.Adapter<CategoryExpensesAdapter.ExpenseViewHolder>() {
 
     private var expenses = listOf<ExpenseWithDetails>()
@@ -410,7 +876,7 @@ class CategoryExpensesAdapter(
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ExpenseViewHolder {
-        val binding = ItemExpenseSummaryBinding.inflate(
+        val binding = ItemPersonalExpenseBinding.inflate(
             LayoutInflater.from(parent.context),
             parent,
             false
@@ -427,43 +893,88 @@ class CategoryExpensesAdapter(
     override fun getItemCount() = expenses.size
 
     inner class ExpenseViewHolder(
-        private val binding: ItemExpenseSummaryBinding
+        private val binding: ItemPersonalExpenseBinding
     ) : RecyclerView.ViewHolder(binding.root) {
 
         init {
             binding.root.setOnClickListener {
                 val position = bindingAdapterPosition
                 if (position != RecyclerView.NO_POSITION && position < expenses.size) {
-                    try {
-                        onExpenseClick(expenses[position])
-                    } catch (e: Exception) {
-                        e.printStackTrace()
-                    }
+                    onExpenseClick(expenses[position])
                 }
             }
         }
 
         fun bind(expense: ExpenseWithDetails) {
-            try {
-                binding.tvExpenseTitle.text = expense.title ?: "Unknown Expense"
+            val context = binding.root.context
+            val density = context.resources.displayMetrics.density
+            binding.tvExpenseTitle.text = expense.title
 
-                val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
-                binding.tvExpenseAmount.text = format.format(expense.amount)
+            val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+            binding.tvExpenseAmount.text = format.format(expense.amount)
 
-                val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
-                binding.tvExpenseCategory.text = dateFormat.format(expense.date)
-                binding.tvExpenseDate.visibility = View.GONE
+            binding.tvExpenseCategory.text = expense.categoryName
 
-                if (!expense.receiptImagePath.isNullOrBlank()) {
-                    binding.ivReceiptIcon.visibility = View.VISIBLE
+            val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+            binding.tvExpenseDate.text = dateFormat.format(expense.date)
+
+            if (!expense.receiptImagePath.isNullOrBlank()) {
+                binding.ivReceiptIndicator.visibility = View.VISIBLE
+                binding.ivReceiptIndicator.setImageResource(R.drawable.ic_receipt)
+            } else {
+                binding.ivReceiptIndicator.visibility = View.GONE
+            }
+
+            val isCompletedLoan = expense.isLoan &&
+                    expense.totalInstallments > 0 &&
+                    expense.paidInstallments >= expense.totalInstallments
+
+            if (isCompletedLoan) {
+                binding.root.setCardBackgroundColor(Color.parseColor("#F0FDF4"))
+                binding.root.strokeWidth = (1.5f * density).toInt()
+                binding.root.strokeColor = Color.parseColor("#4CAF50")
+                binding.tvExpenseTitle.paintFlags =
+                    binding.tvExpenseTitle.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+                binding.tvExpenseTitle.setTextColor(Color.parseColor("#1B5E20"))
+                binding.tvExpenseAmount.setTextColor(Color.parseColor("#2E7D32"))
+            } else {
+                binding.root.setCardBackgroundColor(Color.WHITE)
+                binding.root.strokeWidth = 0
+                binding.tvExpenseTitle.paintFlags =
+                    binding.tvExpenseTitle.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
+                binding.tvExpenseTitle.setTextColor(Color.parseColor("#1E293B"))
+                binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.colorPrimary))
+            }
+
+            if (expense.isLoan && expense.totalInstallments > 0) {
+                binding.llLoanTracker.visibility = View.VISIBLE
+
+                val remaining = (expense.totalInstallments - expense.paidInstallments).coerceAtLeast(0)
+                val freqLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Yearly" else "Monthly"
+                val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "yr" else "mo"
+                val progress = ((expense.paidInstallments * 100) / expense.totalInstallments).coerceIn(0, 100)
+
+                binding.progressLoan.progress = progress
+                binding.tvLoanStatus.text =
+                    "$freqLabel • ${expense.paidInstallments}/${expense.totalInstallments} paid ($remaining $unitLabel left)"
+
+                if (remaining == 0) {
+                    binding.tvLoanNextDue.text = "✓ Completed"
+                    binding.tvLoanNextDue.setTextColor(Color.parseColor("#2E7D32"))
+                    binding.btnMarkLoanPaid.visibility = View.GONE
                 } else {
-                    binding.ivReceiptIcon.visibility = View.GONE
+                    val dueText = expense.nextDueDate?.let { "Due: ${dateFormat.format(it)}" } ?: "Active"
+                    binding.tvLoanNextDue.text = dueText
+                    binding.tvLoanNextDue.setTextColor(
+                        ContextCompat.getColor(context, R.color.colorPrimary)
+                    )
+                    binding.btnMarkLoanPaid.visibility = View.VISIBLE
+                    binding.btnMarkLoanPaid.setOnClickListener {
+                        onMarkPaidClick(expense)
+                    }
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
-                binding.tvExpenseTitle.text = "Error loading expense"
-                binding.tvExpenseAmount.text = "₱0.00"
-                binding.tvExpenseCategory.text = ""
+            } else {
+                binding.llLoanTracker.visibility = View.GONE
             }
         }
     }

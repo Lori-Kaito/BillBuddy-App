@@ -9,8 +9,8 @@ import java.util.Date
 @Entity(
     tableName = "expenses",
     indices = [
-        Index(value = ["groupId"]),  // Index for foreign key
-        Index(value = ["categoryId"]) // Index for better query performance
+        Index(value = ["groupId"]),
+        Index(value = ["categoryId"])
     ]
 )
 data class Expense(
@@ -26,7 +26,12 @@ data class Expense(
     val groupId: Long? = null,
     val paidById: Long? = null,
     val createdAt: Date = Date(),
-    val updatedAt: Date = Date()
+    val updatedAt: Date = Date(),
+    val isLoan: Boolean = false,
+    val loanFrequency: String? = null, // "MONTHLY" or "YEARLY"
+    val totalInstallments: Int = 0,
+    val paidInstallments: Int = 0,
+    val nextDueDate: Date? = null
 )
 
 @Entity(tableName = "categories")

@@ -7,6 +7,8 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.Observer
 import androidx.lifecycle.switchMap
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.MediatorLiveData
+import androidx.lifecycle.map
 import kotlinx.coroutines.launch
 import java.util.*
 
@@ -39,9 +41,10 @@ class AddExpenseViewModel(application: Application) : AndroidViewModel(applicati
 
     val categories: LiveData<List<Category>> = categoryDao.getAllCategories()
 
-    fun saveExpense(expense: Expense) {
+    fun saveExpense(expense: Expense, onSaved: (Long) -> Unit = {}) {
         viewModelScope.launch {
-            expenseDao.insert(expense)
+            val id = expenseDao.insert(expense)
+            onSaved(id)
         }
     }
 }
@@ -145,6 +148,8 @@ class GroupDetailViewModel(
     val groupExpenses = expenseDao.getGroupExpenses(groupId)
     val categories = database.categoryDao().getAllCategories()
     val groupTotalPaid: LiveData<Double> = expenseSplitDao.getGroupTotalPaidAmount(groupId)
+
+    val completedExpenseIds: LiveData<List<Long>> = expenseSplitDao.getCompletedExpenseIds(groupId)
 
     private val _selectedExpenseId = MutableLiveData<Long?>(null)
     val selectedExpenseId: LiveData<Long?> = _selectedExpenseId
@@ -325,16 +330,126 @@ class PersonalHistoryViewModel(application: Application) : AndroidViewModel(appl
 
     fun deleteExpense(expense: Expense) {
         viewModelScope.launch {
+            if (expense.isLoan) {
+                LoanScheduler.cancelLoanReminder(getApplication<Application>(), expense.id)
+            }
             expenseDao.delete(expense)
         }
     }
+
+    fun markNextInstallmentPaid(expense: ExpenseWithDetails) {
+        if (!expense.isLoan || expense.paidInstallments >= expense.totalInstallments) return
+
+        viewModelScope.launch {
+            val appContext = getApplication<Application>()
+            val newPaid = expense.paidInstallments + 1
+            val nextDue = LoanScheduler.calculateNextDueDate(
+                startDate = expense.date,
+                frequency = expense.loanFrequency,
+                paidInstallments = newPaid,
+                totalInstallments = expense.totalInstallments
+            )
+
+            expenseDao.updateLoanProgress(
+                expenseId = expense.id,
+                paidInstallments = newPaid,
+                nextDueDate = nextDue
+            )
+
+            if (newPaid >= expense.totalInstallments) {
+                LoanScheduler.cancelLoanReminder(appContext, expense.id)
+            } else {
+                val updatedExpense = Expense(
+                    id = expense.id,
+                    title = expense.title,
+                    amount = expense.amount,
+                    categoryId = expense.categoryId,
+                    date = expense.date,
+                    notes = expense.notes,
+                    receiptImagePath = expense.receiptImagePath,
+                    isPersonal = expense.isPersonal,
+                    groupId = expense.groupId,
+                    paidById = expense.paidById,
+                    createdAt = expense.createdAt,
+                    updatedAt = Date(),
+                    isLoan = expense.isLoan,
+                    loanFrequency = expense.loanFrequency,
+                    totalInstallments = expense.totalInstallments,
+                    paidInstallments = newPaid,
+                    nextDueDate = nextDue
+                )
+                LoanScheduler.scheduleLoanReminder(appContext, updatedExpense)
+            }
+        }
+    }
+
+    fun updateLoanDetails(
+        expense: ExpenseWithDetails,
+        newTitle: String,
+        newAmount: Double,
+        newFrequency: String,
+        newTotalInstallments: Int,
+        newPaidInstallments: Int
+    ) {
+        viewModelScope.launch {
+            val appContext = getApplication<Application>()
+            val clampedPaid = newPaidInstallments.coerceIn(0, newTotalInstallments)
+            val nextDue = LoanScheduler.calculateNextDueDate(
+                startDate = expense.date,
+                frequency = newFrequency,
+                paidInstallments = clampedPaid,
+                totalInstallments = newTotalInstallments
+            )
+
+            expenseDao.updateLoanDetails(
+                expenseId = expense.id,
+                title = newTitle,
+                amount = newAmount,
+                loanFrequency = newFrequency,
+                totalInstallments = newTotalInstallments,
+                paidInstallments = clampedPaid,
+                nextDueDate = nextDue
+            )
+
+            if (clampedPaid >= newTotalInstallments) {
+                LoanScheduler.cancelLoanReminder(appContext, expense.id)
+            } else {
+                val updatedExpense = Expense(
+                    id = expense.id,
+                    title = newTitle,
+                    amount = newAmount,
+                    categoryId = expense.categoryId,
+                    date = expense.date,
+                    notes = expense.notes,
+                    receiptImagePath = expense.receiptImagePath,
+                    isPersonal = expense.isPersonal,
+                    groupId = expense.groupId,
+                    paidById = expense.paidById,
+                    createdAt = expense.createdAt,
+                    updatedAt = Date(),
+                    isLoan = true,
+                    loanFrequency = newFrequency,
+                    totalInstallments = newTotalInstallments,
+                    paidInstallments = clampedPaid,
+                    nextDueDate = nextDue
+                )
+                LoanScheduler.scheduleLoanReminder(appContext, updatedExpense)
+            }
+        }
+    }
 }
+
+data class CategoryBreakdownItem(
+    val categoryName: String,
+    val totalAmount: Double,
+    val percentage: Int
+)
 
 class SpendingSummaryViewModel(application: Application) : AndroidViewModel(application) {
     private val database = BillBuddyDatabase.getDatabase(application)
     private val expenseDao = database.expenseDao()
 
-    private val _selectedPeriod = MutableLiveData<Period>(Period.WEEK)
+    private val _selectedPeriod = MutableLiveData(Period.WEEK)
     val selectedPeriod: LiveData<Period> = _selectedPeriod
 
     private val _selectedYear = MutableLiveData<String>()
@@ -343,57 +458,87 @@ class SpendingSummaryViewModel(application: Application) : AndroidViewModel(appl
     private val _availableYears = MutableLiveData<List<String>>()
     val availableYears: LiveData<List<String>> = _availableYears
 
-    private val _categoryExpenses = MutableLiveData<List<CategoryExpenseSum>>()
-    val categoryExpenses: LiveData<List<CategoryExpenseSum>> = _categoryExpenses
-
-    private val _totalExpense = MutableLiveData<Double>()
-    val totalExpense: LiveData<Double> = _totalExpense
-
-    private val _personalExpenses = MutableLiveData<List<ExpenseWithDetails>>()
-    val personalExpenses: LiveData<List<ExpenseWithDetails>> = _personalExpenses
-
-    init {
-        val currentYear = Calendar.getInstance().get(Calendar.YEAR).toString()
-        _selectedYear.value = currentYear
-
-        loadAvailableYears()
-        loadSummary(Period.WEEK, currentYear)
+    private val filterTrigger = MediatorLiveData<Pair<Period, String>>().apply {
+        fun update() {
+            val period = _selectedPeriod.value ?: Period.WEEK
+            val year = _selectedYear.value ?: getCurrentYear()
+            value = Pair(period, year)
+        }
+        addSource(_selectedPeriod) { update() }
+        addSource(_selectedYear) { update() }
     }
 
-    @Suppress("NULLABILITY_MISMATCH_BASED_ON_JAVA_ANNOTATIONS")
+    val personalExpenses: LiveData<List<ExpenseWithDetails>> = filterTrigger.switchMap { (period, year) ->
+        val (startDate, endDate) = getDateRange(period, year)
+        expenseDao.getPersonalExpensesWithDetailsByYearAndPeriod(year, startDate, endDate)
+    }
+
+    val totalExpense: LiveData<Double> = personalExpenses.map { expenses ->
+        expenses.sumOf { it.amount }
+    }
+
+    val categoryBreakdown: LiveData<List<CategoryBreakdownItem>> = personalExpenses.map { expenses ->
+        val grandTotal = expenses.sumOf { it.amount }
+        if (grandTotal <= 0.0) {
+            emptyList()
+        } else {
+            expenses
+                .groupBy { it.categoryName.ifBlank { "Others" } }
+                .map { (categoryName, items) ->
+                    val catTotal = items.sumOf { it.amount }
+                    val pct = ((catTotal / grandTotal) * 100).toInt().coerceIn(1, 100)
+                    CategoryBreakdownItem(
+                        categoryName = categoryName,
+                        totalAmount = catTotal,
+                        percentage = pct
+                    )
+                }
+                .sortedByDescending { it.totalAmount }
+        }
+    }
+
+    init {
+        val currentYear = getCurrentYear()
+        _selectedYear.value = currentYear
+        loadAvailableYears()
+    }
+
     private fun loadAvailableYears() {
         viewModelScope.launch {
-            val years = expenseDao.getAvailableYears().filterNotNull()
+            val currentYear = getCurrentYear()
+            val dbYears = expenseDao.getAvailableYears().filterNotNull()
+            val years = if (dbYears.isEmpty()) listOf(currentYear) else dbYears
             _availableYears.postValue(years)
 
-            val currentYear = _selectedYear.value
-            if (years.isNotEmpty() && !years.contains(currentYear)) {
-                val firstYear = years.first().toString()
-                _selectedYear.postValue(firstYear)
-                loadSummary(_selectedPeriod.value ?: Period.WEEK, firstYear)
+            val selected = _selectedYear.value
+            if (years.isNotEmpty() && !years.contains(selected)) {
+                _selectedYear.postValue(years.first())
             }
         }
     }
 
     fun selectPeriod(period: Period) {
-        _selectedPeriod.value = period
-        loadSummary(period, _selectedYear.value ?: getCurrentYear())
+        if (_selectedPeriod.value != period) {
+            _selectedPeriod.value = period
+        }
     }
 
     fun selectYear(year: String) {
-        _selectedYear.value = year
-        loadSummary(_selectedPeriod.value ?: Period.WEEK, year)
+        if (_selectedYear.value != year) {
+            _selectedYear.value = year
+        }
     }
 
-    private fun loadSummary(period: Period, year: String) {
+    private fun getDateRange(period: Period, year: String): Pair<Date, Date> {
+        val yearInt = year.toIntOrNull() ?: Calendar.getInstance().get(Calendar.YEAR)
         val calendar = Calendar.getInstance()
-        calendar.set(Calendar.YEAR, year.toInt())
+        calendar.set(Calendar.YEAR, yearInt)
 
-        val (startDate, endDate) = when (period) {
+        return when (period) {
             Period.WEEK -> getCurrentWeekSundayToSaturday()
             Period.MONTH -> {
                 val currentYear = Calendar.getInstance().get(Calendar.YEAR)
-                if (year.toInt() == currentYear) {
+                if (yearInt == currentYear) {
                     val endCal = Calendar.getInstance()
                     val startCal = Calendar.getInstance()
                     startCal.add(Calendar.MONTH, -1)
@@ -409,43 +554,29 @@ class SpendingSummaryViewModel(application: Application) : AndroidViewModel(appl
                 }
             }
             Period.YEAR -> {
-                val startCal = Calendar.getInstance()
-                startCal.set(Calendar.YEAR, year.toInt())
-                startCal.set(Calendar.MONTH, Calendar.JANUARY)
-                startCal.set(Calendar.DAY_OF_MONTH, 1)
-                startCal.set(Calendar.HOUR_OF_DAY, 0)
-                startCal.set(Calendar.MINUTE, 0)
-                startCal.set(Calendar.SECOND, 0)
-                startCal.set(Calendar.MILLISECOND, 0)
+                val startCal = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, yearInt)
+                    set(Calendar.MONTH, Calendar.JANUARY)
+                    set(Calendar.DAY_OF_MONTH, 1)
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
 
-                val endCal = Calendar.getInstance()
-                endCal.set(Calendar.YEAR, year.toInt())
-                endCal.set(Calendar.MONTH, Calendar.DECEMBER)
-                endCal.set(Calendar.DAY_OF_MONTH, 31)
-                endCal.set(Calendar.HOUR_OF_DAY, 23)
-                endCal.set(Calendar.MINUTE, 59)
-                endCal.set(Calendar.SECOND, 59)
-                endCal.set(Calendar.MILLISECOND, 999)
+                val endCal = Calendar.getInstance().apply {
+                    set(Calendar.YEAR, yearInt)
+                    set(Calendar.MONTH, Calendar.DECEMBER)
+                    set(Calendar.DAY_OF_MONTH, 31)
+                    set(Calendar.HOUR_OF_DAY, 23)
+                    set(Calendar.MINUTE, 59)
+                    set(Calendar.SECOND, 59)
+                    set(Calendar.MILLISECOND, 999)
+                }
 
                 Pair(startCal.time, endCal.time)
             }
         }
-
-        expenseDao.getPersonalExpensesByCategoryByYearAndPeriod(year, startDate, endDate)
-            .observeForever { expenses ->
-                _categoryExpenses.value = expenses
-                _totalExpense.value = expenses.sumOf { it.total }
-            }
-
-        expenseDao.getPersonalExpensesByYearAndPeriod(year, startDate, endDate)
-            .observeForever { total ->
-                _totalExpense.value = total ?: 0.0
-            }
-
-        expenseDao.getPersonalExpensesWithDetailsByYearAndPeriod(year, startDate, endDate)
-            .observeForever { expenseList ->
-                _personalExpenses.value = expenseList
-            }
     }
 
     private fun getCurrentWeekSundayToSaturday(): Pair<Date, Date> {
@@ -491,6 +622,11 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
     private val _categoryExpenses = MutableLiveData<List<ExpenseWithDetails>>()
     val categoryExpenses: LiveData<List<ExpenseWithDetails>> = _categoryExpenses
 
+    private var currentCategoryLiveData: LiveData<List<ExpenseWithDetails>>? = null
+    private val categoryExpensesObserver = Observer<List<ExpenseWithDetails>> { expenses ->
+        _categoryExpenses.value = expenses
+    }
+
     fun loadCategoriesWithStats() {
         viewModelScope.launch {
             val allCategories = categoryDao.getAllCategoriesSync()
@@ -511,10 +647,122 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun loadExpensesForCategory(categoryId: Long) {
-        expenseDao.getPersonalExpensesByCategoryWithDetails(categoryId)
-            .observeForever { expenses ->
-                _categoryExpenses.value = expenses
+        currentCategoryLiveData?.removeObserver(categoryExpensesObserver)
+        val liveData = expenseDao.getPersonalExpensesByCategoryWithDetails(categoryId)
+        currentCategoryLiveData = liveData
+        liveData.observeForever(categoryExpensesObserver)
+    }
+
+    fun deleteExpense(expense: Expense) {
+        viewModelScope.launch {
+            if (expense.isLoan) {
+                LoanScheduler.cancelLoanReminder(getApplication<Application>(), expense.id)
             }
+            expenseDao.delete(expense)
+            loadCategoriesWithStats()
+        }
+    }
+
+    fun markNextInstallmentPaid(expense: ExpenseWithDetails) {
+        if (!expense.isLoan || expense.paidInstallments >= expense.totalInstallments) return
+
+        viewModelScope.launch {
+            val appContext = getApplication<Application>()
+            val newPaid = expense.paidInstallments + 1
+            val nextDue = LoanScheduler.calculateNextDueDate(
+                startDate = expense.date,
+                frequency = expense.loanFrequency,
+                paidInstallments = newPaid,
+                totalInstallments = expense.totalInstallments
+            )
+
+            expenseDao.updateLoanProgress(
+                expenseId = expense.id,
+                paidInstallments = newPaid,
+                nextDueDate = nextDue
+            )
+
+            if (newPaid >= expense.totalInstallments) {
+                LoanScheduler.cancelLoanReminder(appContext, expense.id)
+            } else {
+                val updatedExpense = Expense(
+                    id = expense.id,
+                    title = expense.title,
+                    amount = expense.amount,
+                    categoryId = expense.categoryId,
+                    date = expense.date,
+                    notes = expense.notes,
+                    receiptImagePath = expense.receiptImagePath,
+                    isPersonal = expense.isPersonal,
+                    groupId = expense.groupId,
+                    paidById = expense.paidById,
+                    createdAt = expense.createdAt,
+                    updatedAt = Date(),
+                    isLoan = expense.isLoan,
+                    loanFrequency = expense.loanFrequency,
+                    totalInstallments = expense.totalInstallments,
+                    paidInstallments = newPaid,
+                    nextDueDate = nextDue
+                )
+                LoanScheduler.scheduleLoanReminder(appContext, updatedExpense)
+            }
+        }
+    }
+
+    fun updateLoanDetails(
+        expense: ExpenseWithDetails,
+        newTitle: String,
+        newAmount: Double,
+        newFrequency: String,
+        newTotalInstallments: Int,
+        newPaidInstallments: Int
+    ) {
+        viewModelScope.launch {
+            val appContext = getApplication<Application>()
+            val clampedPaid = newPaidInstallments.coerceIn(0, newTotalInstallments)
+            val nextDue = LoanScheduler.calculateNextDueDate(
+                startDate = expense.date,
+                frequency = newFrequency,
+                paidInstallments = clampedPaid,
+                totalInstallments = newTotalInstallments
+            )
+
+            expenseDao.updateLoanDetails(
+                expenseId = expense.id,
+                title = newTitle,
+                amount = newAmount,
+                loanFrequency = newFrequency,
+                totalInstallments = newTotalInstallments,
+                paidInstallments = clampedPaid,
+                nextDueDate = nextDue
+            )
+
+            if (clampedPaid >= newTotalInstallments) {
+                LoanScheduler.cancelLoanReminder(appContext, expense.id)
+            } else {
+                val updatedExpense = Expense(
+                    id = expense.id,
+                    title = newTitle,
+                    amount = newAmount,
+                    categoryId = expense.categoryId,
+                    date = expense.date,
+                    notes = expense.notes,
+                    receiptImagePath = expense.receiptImagePath,
+                    isPersonal = expense.isPersonal,
+                    groupId = expense.groupId,
+                    paidById = expense.paidById,
+                    createdAt = expense.createdAt,
+                    updatedAt = Date(),
+                    isLoan = true,
+                    loanFrequency = newFrequency,
+                    totalInstallments = newTotalInstallments,
+                    paidInstallments = clampedPaid,
+                    nextDueDate = nextDue
+                )
+                LoanScheduler.scheduleLoanReminder(appContext, updatedExpense)
+            }
+            loadCategoriesWithStats()
+        }
     }
 
     fun addCategory(name: String, icon: String?, color: String?) {
@@ -544,6 +792,11 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
                 loadCategoriesWithStats()
             }
         }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        currentCategoryLiveData?.removeObserver(categoryExpensesObserver)
     }
 }
 

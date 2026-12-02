@@ -2,6 +2,8 @@ package com.billbuddy.app
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.Menu
+import android.view.MenuItem
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.ViewModelProvider
 import com.billbuddy.app.databinding.ActivityMainBinding
@@ -70,5 +72,24 @@ class MainActivity : AppCompatActivity() {
     private fun formatCurrency(amount: Double): String {
         val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
         return format.format(amount)
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menuInflater.inflate(R.menu.menu_main, menu)
+        val item = menu.findItem(R.id.action_toggle_theme)
+        val isDark = ThemeHelper.isDarkModeActive(this)
+        item.setIcon(if (isDark) R.drawable.ic_light_mode else R.drawable.ic_dark_mode)
+        item.title = if (isDark) "Switch to Light Mode" else "Switch to Dark Mode"
+        return true
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        return when (item.itemId) {
+            R.id.action_toggle_theme -> {
+                ThemeHelper.toggleTheme(this)
+                true
+            }
+            else -> super.onOptionsItemSelected(item)
+        }
     }
 }

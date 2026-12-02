@@ -11,9 +11,9 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="16dp"
-        android:gravity="center_vertical">
+        android:padding="16dp">
 
         <!-- Expense Info -->
         <LinearLayout
@@ -29,41 +29,52 @@
                 android:text="Expense Title"
                 android:textSize="16sp"
                 android:textStyle="bold"
-                android:textColor="@android:color/black"
                 tools:text="southstar drug" />
 
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:layout_marginTop="4dp">
+                android:layout_marginTop="4dp"
+                android:orientation="horizontal">
 
                 <TextView
                     android:id="@+id/tvExpenseCategory"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Category"
-                    android:textSize="12sp"
                     android:textColor="@android:color/darker_gray"
+                    android:textSize="12sp"
                     tools:text="Healthcare" />
 
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text=" • "
-                    android:textSize="12sp"
-                    android:textColor="@android:color/darker_gray" />
+                    android:textColor="@android:color/darker_gray"
+                    android:textSize="12sp" />
 
                 <TextView
                     android:id="@+id/tvExpenseDate"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:text="Date"
-                    android:textSize="12sp"
                     android:textColor="@android:color/darker_gray"
+                    android:textSize="12sp"
                     tools:text="Jul 18" />
 
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvLoanBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Loan • 1/12 paid"
+                android:textColor="@color/colorPrimary"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                tools:visibility="visible" />
 
         </LinearLayout>
 
@@ -71,17 +82,17 @@
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
             <TextView
                 android:id="@+id/tvExpenseAmount"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="₱0.00"
+                android:textColor="@color/colorPrimary"
                 android:textSize="16sp"
                 android:textStyle="bold"
-                android:textColor="@color/colorPrimary"
                 tools:text="₱24.30" />
 
             <ImageView
@@ -90,8 +101,8 @@
                 android:layout_height="16dp"
                 android:layout_marginStart="8dp"
                 android:src="@drawable/ic_receipt"
-                android:tint="@android:color/darker_gray"
                 android:visibility="gone"
+                app:tint="@android:color/darker_gray"
                 tools:visibility="visible" />
 
         </LinearLayout>

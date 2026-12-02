@@ -11,6 +11,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.Toast
+import android.graphics.Color
+import android.graphics.Paint
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -280,6 +282,10 @@ class GroupDetailActivity : AppCompatActivity() {
             binding.tvGroupTotalPaid.text = "Paid: ${format.format(paidAmount ?: 0.0)}"
         }
 
+        viewModel.completedExpenseIds.observe(this) { completedIds ->
+            expenseAdapter.updateCompletedExpenseIds(completedIds.toSet())
+        }
+
         viewModel.selectedExpenseId.observe(this) { selectedId ->
             expenseAdapter.setSelectedExpenseId(selectedId)
             updateFocusedExpenseUI(selectedId)
@@ -532,6 +538,7 @@ class GroupExpenseAdapter(
     private var expenses = listOf<Expense>()
     private var categories = listOf<Category>()
     private var selectedExpenseId: Long? = null
+    private var completedExpenseIds = setOf<Long>()
 
     fun submitList(newExpenses: List<Expense>) {
         expenses = newExpenses
@@ -545,6 +552,11 @@ class GroupExpenseAdapter(
 
     fun setSelectedExpenseId(expenseId: Long?) {
         selectedExpenseId = expenseId
+        notifyDataSetChanged()
+    }
+
+    fun updateCompletedExpenseIds(completedIds: Set<Long>) {
+        completedExpenseIds = completedIds
         notifyDataSetChanged()
     }
 
@@ -588,29 +600,58 @@ class GroupExpenseAdapter(
 
         fun bind(expense: Expense) {
             val isSelected = expense.id == selectedExpenseId
+            val isCompleted = completedExpenseIds.contains(expense.id)
             val context = binding.root.context
+            val density = context.resources.displayMetrics.density
 
-            if (isSelected) {
-                binding.cardExpense.strokeWidth = (2 * context.resources.displayMetrics.density).toInt()
-                binding.cardExpense.strokeColor = ContextCompat.getColor(context, R.color.colorPrimary)
-                binding.cardExpense.cardElevation = 6f
-                binding.tvSelectedBadge.visibility = View.VISIBLE
-            } else {
-                binding.cardExpense.strokeWidth = 0
-                binding.cardExpense.cardElevation = 1f
-                binding.tvSelectedBadge.visibility = View.GONE
+            // Card background & border state
+            when {
+                isSelected && isCompleted -> {
+                    binding.cardExpense.setCardBackgroundColor(Color.parseColor("#F0FDF4"))
+                    binding.cardExpense.strokeWidth = (2 * density).toInt()
+                    binding.cardExpense.strokeColor = ContextCompat.getColor(context, R.color.colorPrimary)
+                    binding.cardExpense.cardElevation = 6f
+                    binding.tvSelectedBadge.visibility = View.VISIBLE
+                }
+                isSelected -> {
+                    binding.cardExpense.setCardBackgroundColor(Color.WHITE)
+                    binding.cardExpense.strokeWidth = (2 * density).toInt()
+                    binding.cardExpense.strokeColor = ContextCompat.getColor(context, R.color.colorPrimary)
+                    binding.cardExpense.cardElevation = 6f
+                    binding.tvSelectedBadge.visibility = View.VISIBLE
+                }
+                isCompleted -> {
+                    binding.cardExpense.setCardBackgroundColor(Color.parseColor("#F0FDF4"))
+                    binding.cardExpense.strokeWidth = (1.5f * density).toInt()
+                    binding.cardExpense.strokeColor = Color.parseColor("#4CAF50")
+                    binding.cardExpense.cardElevation = 1f
+                    binding.tvSelectedBadge.visibility = View.GONE
+                }
+                else -> {
+                    binding.cardExpense.setCardBackgroundColor(Color.WHITE)
+                    binding.cardExpense.strokeWidth = 0
+                    binding.cardExpense.cardElevation = 1f
+                    binding.tvSelectedBadge.visibility = View.GONE
+                }
             }
 
+            // Title & amount completion styling
             binding.tvExpenseTitle.text = expense.title
+            if (isCompleted) {
+                binding.tvExpenseTitle.paintFlags =
+                    binding.tvExpenseTitle.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+                binding.tvExpenseTitle.setTextColor(Color.parseColor("#1B5E20"))
+                binding.tvExpenseAmount.setTextColor(Color.parseColor("#2E7D32"))
+            } else {
+                binding.tvExpenseTitle.paintFlags =
+                    binding.tvExpenseTitle.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
+                binding.tvExpenseTitle.setTextColor(Color.parseColor("#1E293B"))
+                binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.colorPrimary))
+            }
 
             val category = categories.find { it.id == expense.categoryId }
-            if (category != null) {
-                binding.tvExpenseCategory.text = category.name
-                binding.tvExpenseCategory.visibility = View.VISIBLE
-            } else {
-                binding.tvExpenseCategory.text = "Uncategorized"
-                binding.tvExpenseCategory.visibility = View.VISIBLE
-            }
+            binding.tvExpenseCategory.text = category?.name ?: "Uncategorized"
+            binding.tvExpenseCategory.visibility = View.VISIBLE
 
             val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
             binding.tvExpenseAmount.text = format.format(expense.amount)
@@ -618,11 +659,8 @@ class GroupExpenseAdapter(
             val dateFormat = SimpleDateFormat("MMM dd", Locale.US)
             binding.tvExpenseDate.text = dateFormat.format(expense.date)
 
-            if (!expense.receiptImagePath.isNullOrBlank()) {
-                binding.ivHasReceipt.visibility = View.VISIBLE
-            } else {
-                binding.ivHasReceipt.visibility = View.GONE
-            }
+            binding.ivHasReceipt.visibility =
+                if (!expense.receiptImagePath.isNullOrBlank()) View.VISIBLE else View.GONE
 
             if (!expense.notes.isNullOrBlank()) {
                 binding.tvExpenseNotes.text = "📝 ${expense.notes}"

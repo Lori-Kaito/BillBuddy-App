@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.MenuItem
 import android.view.View
 import android.widget.ArrayAdapter
@@ -21,12 +23,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
 import com.billbuddy.app.databinding.ActivityAddPersonalExpenseBinding
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.io.File
 import java.io.IOException
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -39,6 +43,7 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
     private var selectedCategoryId: Long = 0
     private var capturedBitmap: Bitmap? = null
     private var availableCategories: List<Category> = emptyList()
+    private var selectedLoanFrequency: String = LoanScheduler.FREQ_MONTHLY
 
     private val textRecognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
 
@@ -52,12 +57,31 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
         }
     }
 
+    private val requestNotificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (!isGranted) {
+            Toast.makeText(this, "Notifications disabled — enable in Settings to get loan reminders", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private val takePictureLauncher = registerForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { success ->
         if (success) {
             currentPhotoPath?.let { path ->
                 displayImage(path)
+                binding.btnScanText.isEnabled = true
+            }
+        }
+    }
+
+    private val pickImageLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        uri?.let { selectedUri ->
+            copyUriToLocalReceiptFile(selectedUri)?.let { savedPath ->
+                displayImage(savedPath)
                 binding.btnScanText.isEnabled = true
             }
         }
@@ -88,9 +112,18 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
         updateDateDisplay()
+        setupLoanControls()
 
-        binding.btnCaptureReceipt.setOnClickListener {
+        binding.llCameraPrompt.setOnClickListener {
             checkCameraPermission()
+        }
+
+        binding.ivReceiptPreview.setOnClickListener {
+            showReplaceReceiptDialog()
+        }
+
+        binding.btnUploadReceipt.setOnClickListener {
+            pickImageLauncher.launch("image/*")
         }
 
         binding.btnScanText.setOnClickListener {
@@ -106,9 +139,121 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
         binding.btnSaveExpense.setOnClickListener {
             saveExpense()
         }
+    }
 
-        binding.llCameraPrompt.setOnClickListener {
-            checkCameraPermission()
+    private fun showReplaceReceiptDialog() {
+        val options = arrayOf("Retake Photo (Camera)", "Upload Different Image")
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Replace Receipt Photo")
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    checkCameraPermission()
+                } else {
+                    pickImageLauncher.launch("image/*")
+                }
+            }
+            .show()
+    }
+
+    private fun copyUriToLocalReceiptFile(uri: Uri): String? {
+        return try {
+            val destinationFile = createImageFile()
+            contentResolver.openInputStream(uri)?.use { input ->
+                destinationFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            destinationFile.absolutePath
+        } catch (e: IOException) {
+            e.printStackTrace()
+            Toast.makeText(this, "Error loading selected image", Toast.LENGTH_SHORT).show()
+            null
+        }
+    }
+
+    private fun setupLoanControls() {
+        val frequencyOptions = listOf("Monthly", "Yearly / Annual")
+        val freqAdapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, frequencyOptions)
+        binding.actvLoanFrequency.setAdapter(freqAdapter)
+        binding.actvLoanFrequency.setText(frequencyOptions[0], false)
+
+        binding.actvLoanFrequency.setOnItemClickListener { _, _, position, _ ->
+            selectedLoanFrequency = if (position == 1) {
+                binding.tilTotalInstallments.hint = "Total Years"
+                LoanScheduler.FREQ_YEARLY
+            } else {
+                binding.tilTotalInstallments.hint = "Total Months"
+                LoanScheduler.FREQ_MONTHLY
+            }
+            updateLoanPreview()
+        }
+
+        binding.switchIsLoan.setOnCheckedChangeListener { _, isChecked ->
+            binding.llLoanDetails.visibility = if (isChecked) View.VISIBLE else View.GONE
+            binding.tilDate.hint = if (isChecked) "Start / First Due Date" else "Date"
+            if (isChecked) {
+                requestNotificationPermissionIfNeeded()
+                updateLoanPreview()
+            }
+        }
+
+        binding.switchLoanReminder.setOnCheckedChangeListener { _, isChecked ->
+            if (isChecked) {
+                requestNotificationPermissionIfNeeded()
+            }
+        }
+
+        val loanTextWatcher = object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                updateLoanPreview()
+            }
+        }
+
+        binding.etTotalInstallments.addTextChangedListener(loanTextWatcher)
+        binding.etPaidInstallments.addTextChangedListener(loanTextWatcher)
+        binding.etAmount.addTextChangedListener(loanTextWatcher)
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    private fun updateLoanPreview() {
+        val total = binding.etTotalInstallments.text.toString().toIntOrNull() ?: 0
+        val paid = (binding.etPaidInstallments.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
+        val unitAmount = binding.etAmount.text.toString().toDoubleOrNull() ?: 0.0
+        val unitLabel = if (selectedLoanFrequency == LoanScheduler.FREQ_YEARLY) "year(s)" else "month(s)"
+
+        if (total <= 0) {
+            binding.tvLoanRemainingSummary.text = "Enter total $unitLabel to calculate remaining schedule"
+            return
+        }
+
+        val clampedPaid = paid.coerceAtMost(total)
+        val remaining = total - clampedPaid
+        val nextDue = LoanScheduler.calculateNextDueDate(
+            startDate = selectedDate.time,
+            frequency = selectedLoanFrequency,
+            paidInstallments = clampedPaid,
+            totalInstallments = total
+        )
+
+        val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+        val remainingBalanceText = if (unitAmount > 0) " (${format.format(remaining * unitAmount)} left)" else ""
+
+        if (nextDue != null) {
+            val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+            binding.tvLoanRemainingSummary.text =
+                "Remaining: $remaining of $total $unitLabel$remainingBalanceText • Next due: ${dateFormat.format(nextDue)}"
+        } else {
+            binding.tvLoanRemainingSummary.text = "Completed! $total of $total $unitLabel paid"
         }
     }
 
@@ -209,7 +354,7 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
         }
 
         if (image == null) {
-            Toast.makeText(this, "Please capture an image first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Please capture or upload an image first", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -279,6 +424,9 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
     private fun updateDateDisplay() {
         val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
         binding.etDate.setText(dateFormat.format(selectedDate.time))
+        if (binding.switchIsLoan.isChecked) {
+            updateLoanPreview()
+        }
     }
 
     private fun saveExpense() {
@@ -302,6 +450,35 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
             return
         }
 
+        val isLoan = binding.switchIsLoan.isChecked
+        var totalInstallments = 0
+        var paidInstallments = 0
+        var nextDueDate: Date? = null
+
+        if (isLoan) {
+            totalInstallments = binding.etTotalInstallments.text.toString().toIntOrNull() ?: 0
+            paidInstallments = binding.etPaidInstallments.text.toString().toIntOrNull() ?: 0
+
+            if (totalInstallments <= 0) {
+                binding.etTotalInstallments.error = "Enter total payments (at least 1)"
+                binding.etTotalInstallments.requestFocus()
+                return
+            }
+
+            if (paidInstallments < 0 || paidInstallments > totalInstallments) {
+                binding.etPaidInstallments.error = "Must be between 0 and $totalInstallments"
+                binding.etPaidInstallments.requestFocus()
+                return
+            }
+
+            nextDueDate = LoanScheduler.calculateNextDueDate(
+                startDate = selectedDate.time,
+                frequency = selectedLoanFrequency,
+                paidInstallments = paidInstallments,
+                totalInstallments = totalInstallments
+            )
+        }
+
         val expense = Expense(
             title = title,
             amount = amount,
@@ -309,12 +486,25 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
             date = selectedDate.time,
             notes = notes.ifBlank { null },
             receiptImagePath = currentPhotoPath,
-            isPersonal = true
+            isPersonal = true,
+            isLoan = isLoan,
+            loanFrequency = if (isLoan) selectedLoanFrequency else null,
+            totalInstallments = totalInstallments,
+            paidInstallments = paidInstallments,
+            nextDueDate = nextDueDate
         )
 
-        viewModel.saveExpense(expense)
+        viewModel.saveExpense(expense) { insertedId ->
+            if (isLoan && binding.switchLoanReminder.isChecked) {
+                LoanScheduler.scheduleLoanReminder(this, expense.copy(id = insertedId))
+            }
+        }
 
-        Toast.makeText(this, "Expense saved successfully", Toast.LENGTH_SHORT).show()
+        Toast.makeText(
+            this,
+            if (isLoan) "Loan tracker & reminder saved" else "Expense saved successfully",
+            Toast.LENGTH_SHORT
+        ).show()
         finish()
     }
 

@@ -17,7 +17,7 @@ import java.util.Date
         GroupMember::class,
         ExpenseSplit::class
     ],
-    version = 2, // Due to schema changes we incremented the version
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -33,15 +33,23 @@ abstract class BillBuddyDatabase : RoomDatabase() {
         @Volatile
         private var INSTANCE: BillBuddyDatabase? = null
 
-        // Migration from version 1 to 2
         private val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(database: SupportSQLiteDatabase) {
-                // Create indices for better performance
-                database.execSQL("CREATE INDEX IF NOT EXISTS `index_expenses_groupId` ON `expenses` (`groupId`)")
-                database.execSQL("CREATE INDEX IF NOT EXISTS `index_expenses_categoryId` ON `expenses` (`categoryId`)")
-                database.execSQL("CREATE INDEX IF NOT EXISTS `index_group_members_groupId` ON `group_members` (`groupId`)")
-                database.execSQL("CREATE INDEX IF NOT EXISTS `index_expense_splits_expenseId` ON `expense_splits` (`expenseId`)")
-                database.execSQL("CREATE INDEX IF NOT EXISTS `index_expense_splits_memberId` ON `expense_splits` (`memberId`)")
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_expenses_groupId` ON `expenses` (`groupId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_expenses_categoryId` ON `expenses` (`categoryId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_group_members_groupId` ON `group_members` (`groupId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_expense_splits_expenseId` ON `expense_splits` (`expenseId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_expense_splits_memberId` ON `expense_splits` (`memberId`)")
+            }
+        }
+
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `expenses` ADD COLUMN `isLoan` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `expenses` ADD COLUMN `loanFrequency` TEXT")
+                db.execSQL("ALTER TABLE `expenses` ADD COLUMN `totalInstallments` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `expenses` ADD COLUMN `paidInstallments` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `expenses` ADD COLUMN `nextDueDate` INTEGER")
             }
         }
 
@@ -53,7 +61,7 @@ abstract class BillBuddyDatabase : RoomDatabase() {
                     "billbuddy_database"
                 )
                     .addCallback(DatabaseCallback())
-                    .addMigrations(MIGRATION_1_2) // Add migration
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                 INSTANCE = instance
                 instance
@@ -62,7 +70,6 @@ abstract class BillBuddyDatabase : RoomDatabase() {
     }
 }
 
-// Type Converters
 class Converters {
     @androidx.room.TypeConverter
     fun fromTimestamp(value: Long?): Date? {
@@ -75,12 +82,10 @@ class Converters {
     }
 }
 
-// Database Callback to populate default categories
 class DatabaseCallback : RoomDatabase.Callback() {
     override fun onCreate(db: SupportSQLiteDatabase) {
         super.onCreate(db)
 
-        // Insert default categories
         val categories = listOf(
             "INSERT INTO categories (name, icon, color, isDefault) VALUES ('Food & Dining', 'restaurant', '#FF6B6B', 1)",
             "INSERT INTO categories (name, icon, color, isDefault) VALUES ('Groceries', 'shopping_cart', '#4ECDC4', 1)",

@@ -19,6 +19,34 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE id = :id")
     suspend fun getExpenseById(id: Long): Expense?
 
+    @Query("SELECT * FROM expenses WHERE isPersonal = 1 AND isLoan = 1 AND paidInstallments < totalInstallments AND nextDueDate IS NOT NULL")
+    suspend fun getActiveLoansSync(): List<Expense>
+
+    @Query("UPDATE expenses SET paidInstallments = :paidInstallments, nextDueDate = :nextDueDate, updatedAt = :updatedAt WHERE id = :expenseId")
+    suspend fun updateLoanProgress(expenseId: Long, paidInstallments: Int, nextDueDate: Date?, updatedAt: Date = Date())
+
+    @Query("""
+        UPDATE expenses 
+        SET title = :title,
+            amount = :amount,
+            loanFrequency = :loanFrequency,
+            totalInstallments = :totalInstallments,
+            paidInstallments = :paidInstallments,
+            nextDueDate = :nextDueDate,
+            updatedAt = :updatedAt
+        WHERE id = :expenseId
+    """)
+    suspend fun updateLoanDetails(
+        expenseId: Long,
+        title: String,
+        amount: Double,
+        loanFrequency: String?,
+        totalInstallments: Int,
+        paidInstallments: Int,
+        nextDueDate: Date?,
+        updatedAt: Date = Date()
+    )
+
     @Query("SELECT * FROM expenses WHERE isPersonal = 0 ORDER BY date DESC, id DESC")
     fun getAllGroupExpenses(): LiveData<List<Expense>>
 
@@ -296,6 +324,16 @@ interface ExpenseSplitDao {
         WHERE e.groupId = :groupId AND e.isPersonal = 0 AND es.isPaid = 1
     """)
     fun getGroupTotalPaidAmount(groupId: Long): LiveData<Double>
+
+    @Query("""
+        SELECT e.id
+        FROM expenses e
+        INNER JOIN expense_splits es ON es.expenseId = e.id
+        WHERE e.groupId = :groupId AND e.isPersonal = 0
+        GROUP BY e.id
+        HAVING COUNT(es.id) > 0 AND SUM(CASE WHEN es.isPaid = 0 THEN 1 ELSE 0 END) = 0
+    """)
+    fun getCompletedExpenseIds(groupId: Long): LiveData<List<Long>>
 
     // Update payment status strictly for one member on one focused expense
     @Query("UPDATE expense_splits SET isPaid = :isPaid, paidAt = :paidAt WHERE expenseId = :expenseId AND memberId = :memberId")
