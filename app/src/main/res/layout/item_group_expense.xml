@@ -2,12 +2,12 @@
 <com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/cardExpense"
+    style="@style/Widget.BillBuddy.Card.Outlined"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginBottom="8dp"
     android:clickable="true"
-    android:focusable="true"
-    app:cardElevation="1dp">
+    android:focusable="true">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -34,6 +34,7 @@
                     android:ellipsize="end"
                     android:maxLines="1"
                     android:text="Expense Title"
+                    android:textColor="@color/text_primary"
                     android:textSize="16sp"
                     android:textStyle="bold" />
 
@@ -58,7 +59,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_gravity="start"
-                android:layout_marginTop="3dp"
+                android:layout_marginTop="4dp"
                 android:layout_marginEnd="8dp"
                 android:background="@drawable/category_pill_subtle"
                 android:ellipsize="end"
@@ -68,9 +69,8 @@
                 android:paddingVertical="2dp"
                 android:singleLine="true"
                 android:text="Healthcare"
-                android:textColor="#64748B"
-                android:textSize="11sp"
-                android:textStyle="normal" />
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/tvExpenseDate"
@@ -78,8 +78,8 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:text="Date"
-                android:textColor="@android:color/darker_gray"
-                android:textSize="14sp" />
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
 
             <TextView
                 android:id="@+id/tvExpenseNotes"
@@ -87,7 +87,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
                 android:text="Notes go here"
-                android:textColor="@android:color/darker_gray"
+                android:textColor="@color/text_secondary"
                 android:textSize="13sp"
                 android:textStyle="italic"
                 android:visibility="gone" />
@@ -100,18 +100,19 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center_vertical"
             android:text="₱0.00"
-            android:textSize="18sp"
+            android:textColor="@color/amount_text_color"
+            android:textSize="17sp"
             android:textStyle="bold" />
 
         <ImageView
             android:id="@+id/ivHasReceipt"
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:layout_width="22dp"
+            android:layout_height="22dp"
             android:layout_gravity="center_vertical"
             android:layout_marginStart="8dp"
             android:src="@drawable/ic_receipt"
             android:visibility="gone"
-            app:tint="@android:color/darker_gray" />
+            app:tint="@color/text_secondary" />
 
     </LinearLayout>
 

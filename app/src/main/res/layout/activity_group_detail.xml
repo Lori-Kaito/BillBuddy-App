@@ -6,7 +6,8 @@
 
     <com.google.android.material.appbar.AppBarLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+        android:layout_height="wrap_content"
+        app:elevation="0dp">
 
         <com.google.android.material.appbar.MaterialToolbar
             android:id="@+id/toolbar"
@@ -28,10 +29,10 @@
 
             <!-- Group Info Card -->
             <com.google.android.material.card.MaterialCardView
+                style="@style/Widget.BillBuddy.Card.Outlined"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="16dp"
-                app:cardElevation="2dp">
+                android:layout_marginBottom="16dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -44,12 +45,19 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="Group description"
-                        android:textSize="16sp" />
+                        android:textColor="@color/text_primary"
+                        android:textSize="15sp" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="1dp"
+                        android:layout_marginTop="12dp"
+                        android:layout_marginBottom="10dp"
+                        android:background="@color/divider_color" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
                         android:gravity="bottom"
                         android:orientation="horizontal">
 
@@ -59,7 +67,7 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:text="0 members"
-                            android:textColor="@android:color/darker_gray"
+                            android:textColor="@color/text_secondary"
                             android:textSize="14sp" />
 
                         <LinearLayout
@@ -73,7 +81,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:text="Group Total: ₱0.00"
-                                android:textColor="@color/colorPrimary"
+                                android:textColor="@color/amount_text_color"
                                 android:textSize="14sp"
                                 android:textStyle="bold" />
 
@@ -83,7 +91,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
                                 android:text="Paid: ₱0.00"
-                                android:textColor="@android:color/holo_green_dark"
+                                android:textColor="@color/colorAccent"
                                 android:textSize="13sp"
                                 android:textStyle="bold" />
 
@@ -108,6 +116,7 @@
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
                     android:text="Expenses"
+                    android:textColor="@color/text_primary"
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
@@ -129,13 +138,11 @@
 
             <com.google.android.material.card.MaterialCardView
                 android:id="@+id/cardReceiptImage"
+                style="@style/Widget.BillBuddy.Card.Outlined"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginHorizontal="16dp"
                 android:layout_marginTop="8dp"
-                android:visibility="gone"
-                app:cardCornerRadius="12dp"
-                app:cardElevation="4dp">
+                android:visibility="gone">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -149,6 +156,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="8dp"
                         android:text="Receipt"
+                        android:textColor="@color/text_primary"
                         android:textSize="16sp"
                         android:textStyle="bold" />
 
@@ -156,7 +164,7 @@
                         android:id="@+id/ivReceiptImage"
                         android:layout_width="match_parent"
                         android:layout_height="200dp"
-                        android:background="#F5F5F5"
+                        android:background="@color/screen_background"
                         android:clickable="true"
                         android:focusable="true"
                         android:foreground="?android:attr/selectableItemBackground"
@@ -165,10 +173,10 @@
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
+                        android:layout_marginTop="6dp"
                         android:gravity="center"
                         android:text="Tap to view full size"
-                        android:textColor="#666666"
+                        android:textColor="@color/text_secondary"
                         android:textSize="12sp" />
 
                 </LinearLayout>
@@ -182,18 +190,17 @@
                 android:gravity="center"
                 android:padding="32dp"
                 android:text="No expenses yet\nTap '+ Add Expense' above to split a bill"
-                android:textColor="@android:color/darker_gray"
-                android:textSize="16sp"
+                android:textColor="@color/text_secondary"
+                android:textSize="15sp"
                 android:visibility="gone" />
 
             <!-- Payment Progress Section -->
             <com.google.android.material.card.MaterialCardView
+                style="@style/Widget.BillBuddy.Card.Outlined"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                android:layout_marginBottom="16dp"
-                app:cardCornerRadius="8dp"
-                app:cardElevation="2dp">
+                android:layout_marginBottom="16dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -206,6 +213,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="8dp"
                         android:text="Payment Progress"
+                        android:textColor="@color/text_primary"
                         android:textSize="16sp"
                         android:textStyle="bold" />
 
@@ -221,7 +229,7 @@
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:text="0 of 0 members settled"
-                            android:textColor="@android:color/darker_gray"
+                            android:textColor="@color/text_secondary"
                             android:textSize="14sp" />
 
                         <TextView
@@ -229,6 +237,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:text="0%"
+                            android:textColor="@color/text_primary"
                             android:textSize="14sp"
                             android:textStyle="bold" />
 
@@ -241,8 +250,8 @@
                         android:layout_height="8dp"
                         android:max="100"
                         android:progress="0"
-                        android:progressBackgroundTint="@android:color/darker_gray"
-                        android:progressTint="@android:color/holo_green_dark" />
+                        android:progressBackgroundTint="@color/divider_color"
+                        android:progressTint="@color/colorSuccess" />
 
                 </LinearLayout>
 
@@ -252,9 +261,10 @@
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="8dp"
                 android:layout_marginBottom="8dp"
                 android:text="Members"
+                android:textColor="@color/text_primary"
                 android:textSize="18sp"
                 android:textStyle="bold" />
 

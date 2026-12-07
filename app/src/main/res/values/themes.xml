@@ -1,21 +1,28 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Base application theme. -->
     <style name="Theme.BillBuddy" parent="Theme.Material3.DayNight.NoActionBar">
-        <!-- Primary brand color. -->
         <item name="colorPrimary">@color/colorPrimary</item>
         <item name="colorPrimaryVariant">@color/colorPrimaryDark</item>
         <item name="colorOnPrimary">@color/white</item>
-        <!-- Secondary brand color. -->
         <item name="colorSecondary">@color/colorAccent</item>
         <item name="colorSecondaryVariant">@color/teal_700</item>
         <item name="colorOnSecondary">@color/white</item>
-        <!-- Status bar color. -->
+        <item name="android:windowBackground">@color/screen_background</item>
         <item name="android:statusBarColor">?attr/colorPrimaryVariant</item>
     </style>
 
     <style name="Theme.BillBuddy.AppBarOverlay" parent="ThemeOverlay.Material3.ActionBar" />
 
-    <style name="Theme.BillBuddy.PopupOverlay" parent="ThemeOverlay.Material3.Light" />
+    <style name="Theme.BillBuddy.PopupOverlay" parent="ThemeOverlay.AppCompat.DayNight" />
+
+    <!-- Minimalist Outlined Card Style -->
+    <style name="Widget.BillBuddy.Card.Outlined" parent="Widget.Material3.CardView.Outlined">
+        <item name="cardBackgroundColor">@color/card_surface</item>
+        <item name="strokeColor">@color/card_stroke</item>
+        <item name="strokeWidth">1dp</item>
+        <item name="cardElevation">0dp</item>
+        <item name="cardCornerRadius">16dp</item>
+    </style>
 
     <!-- Custom styles for buttons -->
     <style name="Widget.BillBuddy.Button.Primary" parent="Widget.Material3.Button">

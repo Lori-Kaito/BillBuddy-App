@@ -1,26 +1,27 @@
 package com.billbuddy.app
 
+import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.ImageDecoder
+import android.graphics.Paint
 import android.os.Build
 import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
-import android.graphics.Color
-import android.graphics.Paint
-import android.text.Editable
-import android.text.InputType
-import android.text.TextWatcher
-import android.view.Gravity
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -29,8 +30,9 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.billbuddy.app.databinding.ActivityPersonalHistoryBinding
 import com.billbuddy.app.databinding.ItemPersonalExpenseBinding
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.chip.Chip
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import java.io.File
@@ -43,6 +45,14 @@ class PersonalHistoryActivity : AppCompatActivity() {
     private lateinit var binding: ActivityPersonalHistoryBinding
     private lateinit var viewModel: PersonalHistoryViewModel
     private lateinit var adapter: PersonalExpenseAdapter
+
+    private enum class HistoryFilter {
+        ALL, ACTIVE_LOANS, COMPLETED, ONE_TIME
+    }
+
+    private var allExpenses: List<ExpenseWithDetails> = emptyList()
+    private var currentFilter = HistoryFilter.ALL
+    private var currentQuery = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -79,6 +89,94 @@ class PersonalHistoryActivity : AppCompatActivity() {
 
         binding.rvPersonalHistory.layoutManager = LinearLayoutManager(this)
         binding.rvPersonalHistory.adapter = adapter
+
+        styleChipForTheme(binding.chipFilterAll)
+        styleChipForTheme(binding.chipFilterActiveLoans)
+        styleChipForTheme(binding.chipFilterCompleted)
+        styleChipForTheme(binding.chipFilterOneTime)
+
+        binding.chipFilterAll.setOnClickListener {
+            currentFilter = HistoryFilter.ALL
+            applyFilters()
+        }
+
+        binding.chipFilterActiveLoans.setOnClickListener {
+            currentFilter = HistoryFilter.ACTIVE_LOANS
+            applyFilters()
+        }
+
+        binding.chipFilterCompleted.setOnClickListener {
+            currentFilter = HistoryFilter.COMPLETED
+            applyFilters()
+        }
+
+        binding.chipFilterOneTime.setOnClickListener {
+            currentFilter = HistoryFilter.ONE_TIME
+            applyFilters()
+        }
+
+        binding.etSearchHistory.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                currentQuery = s?.toString()?.trim().orEmpty()
+                applyFilters()
+            }
+        })
+    }
+
+    private fun styleChipForTheme(chip: Chip) {
+        val isDark = ThemeHelper.isDarkModeActive(this)
+        val primaryColor = ContextCompat.getColor(this, R.color.colorPrimary)
+        val uncheckedTextAndStroke = if (isDark) Color.parseColor("#93C5FD") else primaryColor
+
+        val states = arrayOf(
+            intArrayOf(android.R.attr.state_checked),
+            intArrayOf(-android.R.attr.state_checked)
+        )
+
+        chip.chipStrokeWidth = 2f
+        chip.chipBackgroundColor = ColorStateList(states, intArrayOf(primaryColor, Color.TRANSPARENT))
+        chip.setTextColor(ColorStateList(states, intArrayOf(Color.WHITE, uncheckedTextAndStroke)))
+        chip.chipStrokeColor = ColorStateList(states, intArrayOf(primaryColor, uncheckedTextAndStroke))
+    }
+
+    private fun applyFilters() {
+        val queryLower = currentQuery.lowercase(Locale.getDefault())
+
+        val filtered = allExpenses.filter { expense ->
+            val isCompletedLoan = expense.isLoan &&
+                    expense.totalInstallments > 0 &&
+                    expense.paidInstallments >= expense.totalInstallments
+
+            val matchesFilter = when (currentFilter) {
+                HistoryFilter.ALL -> true
+                HistoryFilter.ACTIVE_LOANS -> expense.isLoan && !isCompletedLoan
+                HistoryFilter.COMPLETED -> isCompletedLoan
+                HistoryFilter.ONE_TIME -> !expense.isLoan
+            }
+
+            val matchesQuery = queryLower.isEmpty() ||
+                    expense.title.lowercase(Locale.getDefault()).contains(queryLower) ||
+                    expense.categoryName.lowercase(Locale.getDefault()).contains(queryLower)
+
+            matchesFilter && matchesQuery
+        }
+
+        adapter.submitList(filtered)
+
+        if (filtered.isEmpty()) {
+            binding.rvPersonalHistory.visibility = View.GONE
+            binding.tvEmptyHistory.visibility = View.VISIBLE
+            binding.tvEmptyHistory.text = if (allExpenses.isEmpty()) {
+                "No expenses recorded yet\nAdd your first expense to get started"
+            } else {
+                "No matching expenses found"
+            }
+        } else {
+            binding.rvPersonalHistory.visibility = View.VISIBLE
+            binding.tvEmptyHistory.visibility = View.GONE
+        }
     }
 
     private fun confirmMarkInstallmentPaid(expense: ExpenseWithDetails) {
@@ -107,15 +205,8 @@ class PersonalHistoryActivity : AppCompatActivity() {
 
     private fun observeData() {
         viewModel.personalExpenses.observe(this) { expenses ->
-            adapter.submitList(expenses)
-
-            if (expenses.isEmpty()) {
-                binding.rvPersonalHistory.visibility = View.GONE
-                binding.tvEmptyHistory.visibility = View.VISIBLE
-            } else {
-                binding.rvPersonalHistory.visibility = View.VISIBLE
-                binding.tvEmptyHistory.visibility = View.GONE
-            }
+            allExpenses = expenses ?: emptyList()
+            applyFilters()
         }
     }
 
@@ -155,7 +246,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
         }
         scrollView.addView(container)
 
-        // Title input
         val tilTitle = TextInputLayout(context).apply {
             hint = "Loan / Rent Title"
             layoutParams = LinearLayout.LayoutParams(
@@ -170,7 +260,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
         tilTitle.addView(etTitle)
         container.addView(tilTitle)
 
-        // Installment Amount input
         val tilAmount = TextInputLayout(context).apply {
             hint = "Amount Per Payment (₱)"
             layoutParams = LinearLayout.LayoutParams(
@@ -185,7 +274,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
         tilAmount.addView(etAmount)
         container.addView(tilAmount)
 
-        // Frequency selector
         val tvFreqLabel = TextView(context).apply {
             text = "Payment Frequency"
             textSize = 13f
@@ -213,7 +301,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
         }
         container.addView(rgFrequency)
 
-        // Paid Count with - / + quick stepper
         val tvPaidLabel = TextView(context).apply {
             text = "Payments Made (Paid)"
             textSize = 13f
@@ -271,7 +358,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
         paidRow.addView(btnPlusPaid)
         container.addView(paidRow)
 
-        // Total Installments input
         val tilTotal = TextInputLayout(context).apply {
             hint = "Total Payments (Months / Years)"
             layoutParams = LinearLayout.LayoutParams(
@@ -286,7 +372,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
         tilTotal.addView(etTotalCount)
         container.addView(tilTotal)
 
-        // Live preview text
         val tvPreview = TextView(context).apply {
             textSize = 13f
             setTextColor(ContextCompat.getColor(context, R.color.colorPrimary))
@@ -407,7 +492,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
         layout.orientation = LinearLayout.VERTICAL
         layout.setPadding(24, 16, 24, 16)
 
-        // Title section
         val titleLabel = TextView(context)
         titleLabel.text = "Title"
         titleLabel.textSize = 14f
@@ -421,7 +505,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
         titleValue.setPadding(0, 8, 0, 16)
         layout.addView(titleValue)
 
-        // Amount section
         val amountLabel = TextView(context)
         amountLabel.text = if (expense.isLoan) "Installment Amount" else "Amount"
         amountLabel.textSize = 14f
@@ -437,7 +520,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
         amountValue.setPadding(0, 8, 0, 16)
         layout.addView(amountValue)
 
-        // Loan Tracker section
         if (expense.isLoan && expense.totalInstallments > 0) {
             val remaining = (expense.totalInstallments - expense.paidInstallments).coerceAtLeast(0)
             val freqLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Yearly / Annual" else "Monthly"
@@ -462,7 +544,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
             layout.addView(loanValue)
         }
 
-        // Category section
         val categoryLabel = TextView(context)
         categoryLabel.text = "Category"
         categoryLabel.textSize = 14f
@@ -475,7 +556,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
         categoryValue.setPadding(0, 8, 0, 16)
         layout.addView(categoryValue)
 
-        // Date section
         val dateLabel = TextView(context)
         dateLabel.text = if (expense.isLoan) "Start Date" else "Date"
         dateLabel.textSize = 14f
@@ -489,7 +569,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
         dateValue.setPadding(0, 8, 0, 16)
         layout.addView(dateValue)
 
-        // Notes section
         if (!expense.notes.isNullOrBlank()) {
             val notesLabel = TextView(context)
             notesLabel.text = "Notes"
@@ -504,7 +583,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
             layout.addView(notesValue)
         }
 
-        // Receipt section
         if (!expense.receiptImagePath.isNullOrBlank()) {
             try {
                 val file = File(expense.receiptImagePath)
@@ -709,20 +787,21 @@ class PersonalExpenseAdapter(
                     expense.paidInstallments >= expense.totalInstallments
 
             if (isCompletedLoan) {
-                binding.root.setCardBackgroundColor(Color.parseColor("#F0FDF4"))
+                binding.root.setCardBackgroundColor(ContextCompat.getColor(context, R.color.card_completed_bg))
                 binding.root.strokeWidth = (1.5f * density).toInt()
-                binding.root.strokeColor = Color.parseColor("#4CAF50")
+                binding.root.strokeColor = ContextCompat.getColor(context, R.color.card_completed_stroke)
                 binding.tvExpenseTitle.paintFlags =
                     binding.tvExpenseTitle.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
-                binding.tvExpenseTitle.setTextColor(Color.parseColor("#1B5E20"))
-                binding.tvExpenseAmount.setTextColor(Color.parseColor("#2E7D32"))
+                binding.tvExpenseTitle.setTextColor(ContextCompat.getColor(context, R.color.card_completed_title))
+                binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.card_completed_amount))
             } else {
-                binding.root.setCardBackgroundColor(Color.WHITE)
-                binding.root.strokeWidth = 0
+                binding.root.setCardBackgroundColor(ContextCompat.getColor(context, R.color.card_surface))
+                binding.root.strokeWidth = (1f * density).toInt()
+                binding.root.strokeColor = ContextCompat.getColor(context, R.color.card_stroke)
                 binding.tvExpenseTitle.paintFlags =
                     binding.tvExpenseTitle.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
-                binding.tvExpenseTitle.setTextColor(Color.parseColor("#1E293B"))
-                binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.colorPrimary))
+                binding.tvExpenseTitle.setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
             }
 
             if (expense.isLoan && expense.totalInstallments > 0) {
@@ -739,14 +818,12 @@ class PersonalExpenseAdapter(
 
                 if (remaining == 0) {
                     binding.tvLoanNextDue.text = "✓ Completed"
-                    binding.tvLoanNextDue.setTextColor(Color.parseColor("#2E7D32"))
+                    binding.tvLoanNextDue.setTextColor(ContextCompat.getColor(context, R.color.card_completed_amount))
                     binding.btnMarkLoanPaid.visibility = View.GONE
                 } else {
                     val dueText = expense.nextDueDate?.let { "Due: ${dateFormat.format(it)}" } ?: "Active"
                     binding.tvLoanNextDue.text = dueText
-                    binding.tvLoanNextDue.setTextColor(
-                        ContextCompat.getColor(context, R.color.colorPrimary)
-                    )
+                    binding.tvLoanNextDue.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
                     binding.btnMarkLoanPaid.visibility = View.VISIBLE
                     binding.btnMarkLoanPaid.setOnClickListener {
                         onMarkPaidClick(expense)

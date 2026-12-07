@@ -855,9 +855,8 @@ class CategoriesAdapter(
                 "entertainment" -> ContextCompat.getColor(context, android.R.color.holo_purple)
                 "healthcare", "health" -> ContextCompat.getColor(context, android.R.color.holo_red_light)
                 "shopping" -> ContextCompat.getColor(context, android.R.color.holo_orange_dark)
-                "utilities", "utility" -> ContextCompat.getColor(context, android.R.color.darker_gray)
-                "others", "other" -> ContextCompat.getColor(context, android.R.color.black)
-                else -> ContextCompat.getColor(context, android.R.color.black)
+                "utilities", "utility" -> android.graphics.Color.parseColor("#0D9488")
+                else -> ContextCompat.getColor(context, R.color.colorPrimary)
             }
         }
     }
@@ -930,20 +929,50 @@ class CategoryExpensesAdapter(
                     expense.paidInstallments >= expense.totalInstallments
 
             if (isCompletedLoan) {
-                binding.root.setCardBackgroundColor(Color.parseColor("#F0FDF4"))
+                binding.root.setCardBackgroundColor(ContextCompat.getColor(context, R.color.card_completed_bg))
                 binding.root.strokeWidth = (1.5f * density).toInt()
-                binding.root.strokeColor = Color.parseColor("#4CAF50")
+                binding.root.strokeColor = ContextCompat.getColor(context, R.color.card_completed_stroke)
                 binding.tvExpenseTitle.paintFlags =
                     binding.tvExpenseTitle.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
-                binding.tvExpenseTitle.setTextColor(Color.parseColor("#1B5E20"))
-                binding.tvExpenseAmount.setTextColor(Color.parseColor("#2E7D32"))
+                binding.tvExpenseTitle.setTextColor(ContextCompat.getColor(context, R.color.card_completed_title))
+                binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.card_completed_amount))
             } else {
-                binding.root.setCardBackgroundColor(Color.WHITE)
-                binding.root.strokeWidth = 0
+                binding.root.setCardBackgroundColor(ContextCompat.getColor(context, R.color.card_surface))
+                binding.root.strokeWidth = (1f * density).toInt()
+                binding.root.strokeColor = ContextCompat.getColor(context, R.color.card_stroke)
                 binding.tvExpenseTitle.paintFlags =
                     binding.tvExpenseTitle.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
-                binding.tvExpenseTitle.setTextColor(Color.parseColor("#1E293B"))
-                binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.colorPrimary))
+                binding.tvExpenseTitle.setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
+            }
+
+            if (expense.isLoan && expense.totalInstallments > 0) {
+                binding.llLoanTracker.visibility = View.VISIBLE
+
+                val remaining = (expense.totalInstallments - expense.paidInstallments).coerceAtLeast(0)
+                val freqLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Yearly" else "Monthly"
+                val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "yr" else "mo"
+                val progress = ((expense.paidInstallments * 100) / expense.totalInstallments).coerceIn(0, 100)
+
+                binding.progressLoan.progress = progress
+                binding.tvLoanStatus.text =
+                    "$freqLabel • ${expense.paidInstallments}/${expense.totalInstallments} paid ($remaining $unitLabel left)"
+
+                if (remaining == 0) {
+                    binding.tvLoanNextDue.text = "✓ Completed"
+                    binding.tvLoanNextDue.setTextColor(ContextCompat.getColor(context, R.color.card_completed_amount))
+                    binding.btnMarkLoanPaid.visibility = View.GONE
+                } else {
+                    val dueText = expense.nextDueDate?.let { "Due: ${dateFormat.format(it)}" } ?: "Active"
+                    binding.tvLoanNextDue.text = dueText
+                    binding.tvLoanNextDue.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
+                    binding.btnMarkLoanPaid.visibility = View.VISIBLE
+                    binding.btnMarkLoanPaid.setOnClickListener {
+                        onMarkPaidClick(expense)
+                    }
+                }
+            } else {
+                binding.llLoanTracker.visibility = View.GONE
             }
 
             if (expense.isLoan && expense.totalInstallments > 0) {

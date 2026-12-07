@@ -8,31 +8,44 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
 
-    <!-- BillBuddy Theme Colors -->
+    <!-- BillBuddy Brand Colors -->
     <color name="colorPrimary">#2196F3</color>
     <color name="colorPrimaryDark">#1976D2</color>
     <color name="colorAccent">#4CAF50</color>
     <color name="colorSecondary">#FFC107</color>
 
+    <!-- Adaptive Surfaces & Borders (Light Mode) -->
+    <color name="screen_background">#F8FAFC</color>
+    <color name="card_surface">#FFFFFF</color>
+    <color name="card_stroke">#E2E8F0</color>
+    <color name="divider_color">#E2E8F0</color>
+    <color name="text_primary">#1E293B</color>
+    <color name="text_secondary">#64748B</color>
+    <color name="amount_text_color">#1565C0</color>
+
+    <!-- Minimalist Icon Badges -->
+    <color name="icon_badge_blue">#EFF6FF</color>
+    <color name="icon_badge_green">#F0FDF4</color>
+
+    <!-- Completed Loan / Group Expense Highlight -->
+    <color name="card_completed_bg">#F0FDF4</color>
+    <color name="card_completed_stroke">#4CAF50</color>
+    <color name="card_completed_title">#1B5E20</color>
+    <color name="card_completed_amount">#2E7D32</color>
+
     <!-- Additional Colors -->
     <color name="light_blue_50">#E3F2FD</color>
     <color name="light_gray">#F5F5F5</color>
-    <color name="divider_color">#E0E0E0</color>
-    <color name="text_primary">#212121</color>
-    <color name="text_secondary">#757575</color>
-
-    <!-- For amount displays -->
-    <color name="amount_text_color">#1565C0</color>
 
     <!-- Category Colors -->
-    <color name="category_food">#FF6B6B</color>          <!-- Red/Pink for Food -->
-    <color name="category_groceries">#4ECDC4</color>     <!-- Teal for Groceries -->
-    <color name="category_transport">#45B7D1</color>     <!-- Blue for Transportation -->
-    <color name="category_entertainment">#9B59B6</color> <!-- Purple for Entertainment -->
-    <color name="category_healthcare">#E74C3C</color>    <!-- Red for Healthcare -->
-    <color name="category_shopping">#F39C12</color>      <!-- Orange for Shopping -->
-    <color name="category_utilities">#7F8C8D</color>     <!-- Gray for Utilities -->
-    <color name="category_others">#95A5A6</color>        <!-- Light Gray for Others -->
+    <color name="category_food">#FF6B6B</color>
+    <color name="category_groceries">#4ECDC4</color>
+    <color name="category_transport">#45B7D1</color>
+    <color name="category_entertainment">#9B59B6</color>
+    <color name="category_healthcare">#E74C3C</color>
+    <color name="category_shopping">#F39C12</color>
+    <color name="category_utilities">#7F8C8D</color>
+    <color name="category_others">#95A5A6</color>
 
     <color name="colorError">#B00020</color>
     <color name="colorSuccess">#4CAF50</color>

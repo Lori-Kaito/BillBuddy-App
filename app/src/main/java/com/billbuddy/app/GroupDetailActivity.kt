@@ -607,46 +607,46 @@ class GroupExpenseAdapter(
             // Card background & border state
             when {
                 isSelected && isCompleted -> {
-                    binding.cardExpense.setCardBackgroundColor(Color.parseColor("#F0FDF4"))
+                    binding.cardExpense.setCardBackgroundColor(ContextCompat.getColor(context, R.color.card_completed_bg))
                     binding.cardExpense.strokeWidth = (2 * density).toInt()
                     binding.cardExpense.strokeColor = ContextCompat.getColor(context, R.color.colorPrimary)
-                    binding.cardExpense.cardElevation = 6f
+                    binding.cardExpense.cardElevation = 0f
                     binding.tvSelectedBadge.visibility = View.VISIBLE
                 }
                 isSelected -> {
-                    binding.cardExpense.setCardBackgroundColor(Color.WHITE)
+                    binding.cardExpense.setCardBackgroundColor(ContextCompat.getColor(context, R.color.card_surface))
                     binding.cardExpense.strokeWidth = (2 * density).toInt()
                     binding.cardExpense.strokeColor = ContextCompat.getColor(context, R.color.colorPrimary)
-                    binding.cardExpense.cardElevation = 6f
+                    binding.cardExpense.cardElevation = 0f
                     binding.tvSelectedBadge.visibility = View.VISIBLE
                 }
                 isCompleted -> {
-                    binding.cardExpense.setCardBackgroundColor(Color.parseColor("#F0FDF4"))
+                    binding.cardExpense.setCardBackgroundColor(ContextCompat.getColor(context, R.color.card_completed_bg))
                     binding.cardExpense.strokeWidth = (1.5f * density).toInt()
-                    binding.cardExpense.strokeColor = Color.parseColor("#4CAF50")
-                    binding.cardExpense.cardElevation = 1f
+                    binding.cardExpense.strokeColor = ContextCompat.getColor(context, R.color.card_completed_stroke)
+                    binding.cardExpense.cardElevation = 0f
                     binding.tvSelectedBadge.visibility = View.GONE
                 }
                 else -> {
-                    binding.cardExpense.setCardBackgroundColor(Color.WHITE)
-                    binding.cardExpense.strokeWidth = 0
-                    binding.cardExpense.cardElevation = 1f
+                    binding.cardExpense.setCardBackgroundColor(ContextCompat.getColor(context, R.color.card_surface))
+                    binding.cardExpense.strokeWidth = (1f * density).toInt()
+                    binding.cardExpense.strokeColor = ContextCompat.getColor(context, R.color.card_stroke)
+                    binding.cardExpense.cardElevation = 0f
                     binding.tvSelectedBadge.visibility = View.GONE
                 }
             }
 
-            // Title & amount completion styling
             binding.tvExpenseTitle.text = expense.title
             if (isCompleted) {
                 binding.tvExpenseTitle.paintFlags =
                     binding.tvExpenseTitle.paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
-                binding.tvExpenseTitle.setTextColor(Color.parseColor("#1B5E20"))
-                binding.tvExpenseAmount.setTextColor(Color.parseColor("#2E7D32"))
+                binding.tvExpenseTitle.setTextColor(ContextCompat.getColor(context, R.color.card_completed_title))
+                binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.card_completed_amount))
             } else {
                 binding.tvExpenseTitle.paintFlags =
                     binding.tvExpenseTitle.paintFlags and Paint.STRIKE_THRU_TEXT_FLAG.inv()
-                binding.tvExpenseTitle.setTextColor(Color.parseColor("#1E293B"))
-                binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.colorPrimary))
+                binding.tvExpenseTitle.setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
             }
 
             val category = categories.find { it.id == expense.categoryId }
