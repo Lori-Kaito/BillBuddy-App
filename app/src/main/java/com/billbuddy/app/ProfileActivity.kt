@@ -423,14 +423,9 @@ class ProfileActivity : AppCompatActivity() {
             id = View.generateViewId()
             text = "Create Account (Email or Username)"
         }
-        val rbSyncCode = RadioButton(this).apply {
-            id = View.generateViewId()
-            text = "Create Custom Sync Code"
-        }
         val rgMode = RadioGroup(this).apply {
             addView(rbSignIn)
             addView(rbRegister)
-            addView(rbSyncCode)
             check(rbSignIn.id)
         }
         container.addView(rgMode)
@@ -456,19 +451,12 @@ class ProfileActivity : AppCompatActivity() {
         container.addView(tilPin)
 
         rgMode.setOnCheckedChangeListener { _, checkedId ->
-            when (checkedId) {
-                rbSignIn.id -> {
-                    tilDisplayName.visibility = View.GONE
-                    tilId.hint = "Email, Username, or Sync Code"
-                }
-                rbRegister.id -> {
-                    tilDisplayName.visibility = View.VISIBLE
-                    tilId.hint = "Email or Username"
-                }
-                rbSyncCode.id -> {
-                    tilDisplayName.visibility = View.VISIBLE
-                    tilId.hint = "Custom Sync Code"
-                }
+            if (checkedId == rbRegister.id) {
+                tilDisplayName.visibility = View.VISIBLE
+                tilId.hint = "Email or Username"
+            } else {
+                tilDisplayName.visibility = View.GONE
+                tilId.hint = "Email, Username, or Sync Code"
             }
         }
 
@@ -479,11 +467,7 @@ class ProfileActivity : AppCompatActivity() {
                 val identifier = etId.text?.toString()?.trim().orEmpty()
                 val pin = etPin.text?.toString()?.trim().orEmpty()
                 val displayName = etDisplayName.text?.toString()?.trim().orEmpty()
-                val mode = when (rgMode.checkedRadioButtonId) {
-                    rbRegister.id -> "register"
-                    rbSyncCode.id -> "sync_code"
-                    else -> "login"
-                }
+                val mode = if (rgMode.checkedRadioButtonId == rbRegister.id) "register" else "login"
 
                 if (identifier.length < 3 || pin.length < 4) {
                     Toast.makeText(this, "Enter valid credentials and 4-digit PIN", Toast.LENGTH_SHORT).show()

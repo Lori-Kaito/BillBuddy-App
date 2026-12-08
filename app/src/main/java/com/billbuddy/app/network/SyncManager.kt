@@ -84,7 +84,7 @@ class SyncManager(context: Context) {
     }
 
     /**
-     * authMode: "login", "register" (email/username), or "sync_code" (custom sync code)
+     * authMode: "login" or "register" (email/username)
      */
     suspend fun pairAccount(
         identifier: String,
@@ -95,13 +95,13 @@ class SyncManager(context: Context) {
         try {
             val cleanId = identifier.trim()
             val cleanPin = pin.trim()
-            val isCreate = authMode == "register" || authMode == "sync_code"
+            val isCreate = authMode == "register"
             val req = AccountAuthRequest(
                 syncCode = cleanId,
                 loginId = cleanId,
                 pin = cleanPin,
                 displayName = displayName.trim().ifBlank { "BillBuddy User" },
-                mode = if (authMode == "sync_code") "sync_code" else "account"
+                mode = "account"
             )
             val response = if (isCreate) {
                 RetrofitClient.api.registerAccount(req)
