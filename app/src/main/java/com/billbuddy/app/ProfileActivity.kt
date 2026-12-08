@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.billbuddy.app.databinding.ActivityProfileBinding
+import com.billbuddy.app.network.AppNotificationHelper
 import com.billbuddy.app.network.SyncManager
 import com.billbuddy.app.network.SyncPrefs
 import com.bumptech.glide.Glide
@@ -215,6 +216,7 @@ class ProfileActivity : AppCompatActivity() {
                 .setMessage("Disconnect this device from cloud sync? Your local data remains on this phone.")
                 .setPositiveButton("Sign Out") { _, _ ->
                     syncPrefs.clear()
+                    AppNotificationHelper.resetBaseline(this)
                     refreshProfileUI()
                     Toast.makeText(this, "Signed out", Toast.LENGTH_SHORT).show()
                 }
