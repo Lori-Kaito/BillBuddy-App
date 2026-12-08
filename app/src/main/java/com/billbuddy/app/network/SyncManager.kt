@@ -15,6 +15,7 @@ import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -233,6 +234,7 @@ class SyncManager(context: Context) {
             )
             if (res.isSuccessful) {
                 prefs.clear()
+                AppNotificationHelper.resetBaseline(appContext)
                 Result.success(Unit)
             } else {
                 Result.failure(Exception(parseErrorDetail(res.errorBody()?.string(), "Incorrect PIN or deletion failed")))
@@ -372,6 +374,8 @@ class SyncManager(context: Context) {
             }
 
             val localExpenses = expenseDao.getAllExpensesSync()
+            val localExpenseUuids = localExpenses.map { it.clientUuid }.toSet()
+
             val personalPayloads = localExpenses.filter { it.isPersonal }.map { exp ->
                 ExpensePayload(
                     clientUuid = exp.clientUuid,
@@ -393,6 +397,8 @@ class SyncManager(context: Context) {
             }
 
             val localGroups = groupDao.getAllGroupsSync()
+            val locallyPaidSplitKeys = mutableSetOf<String>()
+
             val groupPayloads = localGroups.map { grp ->
                 val members = memberDao.getGroupMembersSync(grp.id)
                 val memberIdToUuid = members.associate { it.id to it.memberUuid }
@@ -401,6 +407,9 @@ class SyncManager(context: Context) {
                 val expPayloads = grpExpenses.map { exp ->
                     val splits = splitDao.getExpenseSplitsSync(exp.id).mapNotNull { s ->
                         val mUuid = memberIdToUuid[s.memberId] ?: return@mapNotNull null
+                        if (s.isPaid) {
+                            locallyPaidSplitKeys.add("${exp.clientUuid}_$mUuid")
+                        }
                         SplitSyncPayload(
                             memberUuid = mUuid,
                             amount = s.amount,
@@ -545,10 +554,27 @@ class SyncManager(context: Context) {
                 }
             }
 
+            // Collect notification events while merging server groups
+            val phpFormat = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+            val sharedGroupNotifs = mutableListOf<Pair<String, String>>()
+            val groupExpenseNotifs = mutableListOf<Pair<String, String>>()
+            val paidSplitNotifs = mutableListOf<Pair<String, String>>()
+
             // Merge server groups (including groups shared with this user by friends)
             val refreshedGroups = groupDao.getAllGroupsSync().associateBy { it.groupUuid }
             for (remoteGrp in body.groups) {
                 prefs.setGroupMeta(remoteGrp.groupUuid, remoteGrp.isOwner, remoteGrp.ownerName)
+
+                if (!remoteGrp.isOwner) {
+                    sharedGroupNotifs.add(
+                        remoteGrp.groupUuid to "${remoteGrp.name}|${remoteGrp.ownerName ?: "A friend"}"
+                    )
+                }
+
+                val remoteMemberNames = remoteGrp.members.associate {
+                    it.memberUuid to (it.linkedDisplayName?.takeIf { n -> n.isNotBlank() } ?: it.name)
+                }
+                val remoteMemberSyncCodes = remoteGrp.members.associate { it.memberUuid to it.linkedSyncCode }
 
                 val existingGrp = refreshedGroups[remoteGrp.groupUuid]
                 val localGrpId = if (existingGrp != null) {
@@ -599,6 +625,22 @@ class SyncManager(context: Context) {
                 }
 
                 for (rexp in remoteGrp.expenses) {
+                    if (rexp.clientUuid !in localExpenseUuids) {
+                        groupExpenseNotifs.add(
+                            rexp.clientUuid to "${rexp.title}|${remoteGrp.name}|${phpFormat.format(rexp.amount)}"
+                        )
+                    }
+
+                    for (s in rexp.splits) {
+                        val splitKey = "${rexp.clientUuid}_${s.memberUuid}"
+                        if (s.isPaid && splitKey !in locallyPaidSplitKeys && remoteMemberSyncCodes[s.memberUuid] != prefs.syncCode) {
+                            val memberName = remoteMemberNames[s.memberUuid] ?: "A member"
+                            paidSplitNotifs.add(
+                                splitKey to "$memberName|${remoteGrp.name}|${phpFormat.format(s.amount)}"
+                            )
+                        }
+                    }
+
                     val existingExp = expenseDao.getExpenseByClientUuid(rexp.clientUuid)
                     val remoteUpdated = parseIso(rexp.updatedAt)
                     val mappedCategoryId = nameToCategoryId[rexp.categoryName.lowercase().trim()] ?: defaultCategoryId
@@ -675,6 +717,28 @@ class SyncManager(context: Context) {
                     prefs.loginIdentifier = me.loginIdentifier ?: ""
                     prefs.hasAvatar = me.hasAvatar
                 }
+            } catch (_: Exception) {
+            }
+
+            // Check friends & trigger local tray notifications for new social/group events
+            try {
+                val friendsRes = RetrofitClient.api.getFriends(prefs.syncCode, prefs.syncPin)
+                val friendsBody = if (friendsRes.isSuccessful) friendsRes.body() else null
+                val incomingReqNotifs = friendsBody?.incomingRequests
+                    ?.map { it.friendshipId.toString() to it.displayName }
+                    .orEmpty()
+                val friendNotifs = friendsBody?.friends
+                    ?.map { it.syncCode to it.displayName }
+                    .orEmpty()
+
+                AppNotificationHelper.processSyncUpdates(
+                    context = appContext,
+                    incomingRequests = incomingReqNotifs,
+                    friends = friendNotifs,
+                    sharedGroups = sharedGroupNotifs,
+                    groupExpenses = groupExpenseNotifs,
+                    paidSplits = paidSplitNotifs
+                )
             } catch (_: Exception) {
             }
 
