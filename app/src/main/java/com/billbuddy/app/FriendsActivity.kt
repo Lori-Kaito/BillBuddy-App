@@ -2,6 +2,7 @@ package com.billbuddy.app
 
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.Menu
@@ -21,6 +22,11 @@ import com.billbuddy.app.databinding.ItemFriendBinding
 import com.billbuddy.app.network.FriendItem
 import com.billbuddy.app.network.SyncManager
 import com.billbuddy.app.network.SyncPrefs
+import com.bumptech.glide.Glide
+import com.bumptech.glide.load.DataSource
+import com.bumptech.glide.load.engine.GlideException
+import com.bumptech.glide.request.RequestListener
+import com.bumptech.glide.request.target.Target
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -49,6 +55,7 @@ class FriendsActivity : AppCompatActivity() {
         BottomNavHelper.setup(this, binding.bottomNav, R.id.nav_friends)
 
         adapter = FriendsListAdapter(
+            syncPrefs = syncPrefs,
             onAcceptClick = { item -> acceptRequest(item) },
             onRemoveClick = { item, label -> confirmRemove(item, label) },
             onFriendClick = { item, sharedGroupNames -> showSharedGroupsDialog(item, sharedGroupNames) }
@@ -128,6 +135,7 @@ class FriendsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val res = syncManager.fetchFriends()
             res.onSuccess { data ->
+                syncPrefs.bumpAvatarVersion()
                 val sharedBySyncCode = withContext(Dispatchers.IO) {
                     val db = BillBuddyDatabase.getDatabase(this@FriendsActivity)
                     val map = mutableMapOf<String, MutableList<String>>()
@@ -239,6 +247,7 @@ sealed class FriendRow {
 }
 
 class FriendsListAdapter(
+    private val syncPrefs: SyncPrefs,
     private val onAcceptClick: (FriendItem) -> Unit,
     private val onRemoveClick: (FriendItem, String) -> Unit,
     private val onFriendClick: (FriendItem, List<String>) -> Unit
@@ -297,8 +306,46 @@ class FriendsListAdapter(
     class SimpleTextVH(val textView: TextView) : RecyclerView.ViewHolder(textView)
 
     inner class FriendCardVH(private val binding: ItemFriendBinding) : RecyclerView.ViewHolder(binding.root) {
-        fun bindIncoming(item: FriendItem) {
+
+        private fun bindAvatar(item: FriendItem) {
             binding.tvFriendAvatar.text = item.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "F"
+            if (item.hasAvatar && item.syncCode.isNotBlank()) {
+                binding.ivFriendAvatar.visibility = View.VISIBLE
+                Glide.with(binding.root.context)
+                    .load(syncPrefs.getAvatarUrl(item.syncCode))
+                    .listener(object : RequestListener<Drawable> {
+                        override fun onLoadFailed(
+                            e: GlideException?,
+                            model: Any?,
+                            target: Target<Drawable>,
+                            isFirstResource: Boolean
+                        ): Boolean {
+                            binding.ivFriendAvatar.visibility = View.GONE
+                            binding.tvFriendAvatar.visibility = View.VISIBLE
+                            return false
+                        }
+
+                        override fun onResourceReady(
+                            resource: Drawable,
+                            model: Any,
+                            target: Target<Drawable>?,
+                            dataSource: DataSource,
+                            isFirstResource: Boolean
+                        ): Boolean {
+                            binding.tvFriendAvatar.visibility = View.GONE
+                            binding.ivFriendAvatar.visibility = View.VISIBLE
+                            return false
+                        }
+                    })
+                    .into(binding.ivFriendAvatar)
+            } else {
+                binding.ivFriendAvatar.visibility = View.GONE
+                binding.tvFriendAvatar.visibility = View.VISIBLE
+            }
+        }
+
+        fun bindIncoming(item: FriendItem) {
+            bindAvatar(item)
             binding.tvFriendName.text = item.displayName
             binding.tvFriendSubtext.text = item.loginIdentifier ?: item.syncCode
             binding.btnPrimaryAction.visibility = View.VISIBLE
@@ -310,7 +357,7 @@ class FriendsListAdapter(
         }
 
         fun bindAccepted(item: FriendItem, sharedGroups: List<String>) {
-            binding.tvFriendAvatar.text = item.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "F"
+            bindAvatar(item)
             binding.tvFriendName.text = item.displayName
             val handle = item.loginIdentifier ?: item.syncCode
             val sharedNote = if (sharedGroups.isEmpty()) "No shared groups" else "${sharedGroups.size} shared group(s)"
@@ -322,7 +369,7 @@ class FriendsListAdapter(
         }
 
         fun bindOutgoing(item: FriendItem) {
-            binding.tvFriendAvatar.text = item.displayName.firstOrNull()?.uppercaseChar()?.toString() ?: "F"
+            bindAvatar(item)
             binding.tvFriendName.text = item.displayName
             binding.tvFriendSubtext.text = "${item.loginIdentifier ?: item.syncCode} • Pending"
             binding.btnPrimaryAction.visibility = View.GONE

@@ -13,7 +13,8 @@ data class AccountAuthRequest(
 data class AccountAuthResponse(
     @SerializedName("sync_code") val syncCode: String,
     @SerializedName("login_identifier") val loginIdentifier: String? = null,
-    @SerializedName("display_name") val displayName: String
+    @SerializedName("display_name") val displayName: String,
+    @SerializedName("has_avatar") val hasAvatar: Boolean = false
 )
 
 data class ProfileUpdateRequest(
@@ -21,11 +22,25 @@ data class ProfileUpdateRequest(
     @SerializedName("display_name") val displayName: String? = null
 )
 
+data class SyncCodeUpdateRequest(
+    @SerializedName("new_sync_code") val newSyncCode: String
+)
+
+data class PinChangeRequest(
+    @SerializedName("current_pin") val currentPin: String,
+    @SerializedName("new_pin") val newPin: String
+)
+
+data class DeleteAccountRequest(
+    @SerializedName("pin") val pin: String
+)
+
 data class FriendItem(
     @SerializedName("friendship_id") val friendshipId: Int,
     @SerializedName("sync_code") val syncCode: String,
     @SerializedName("login_identifier") val loginIdentifier: String? = null,
-    @SerializedName("display_name") val displayName: String
+    @SerializedName("display_name") val displayName: String,
+    @SerializedName("has_avatar") val hasAvatar: Boolean = false
 )
 
 data class FriendsListResponse(

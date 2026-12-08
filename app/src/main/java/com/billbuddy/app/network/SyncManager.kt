@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
@@ -114,6 +115,8 @@ class SyncManager(context: Context) {
                 prefs.syncPin = cleanPin
                 prefs.loginIdentifier = body.loginIdentifier ?: ""
                 prefs.displayName = body.displayName
+                prefs.hasAvatar = body.hasAvatar
+                prefs.bumpAvatarVersion()
                 Result.success(body.displayName)
             } else {
                 val fallback = if (isCreate) {
@@ -140,6 +143,7 @@ class SyncManager(context: Context) {
                     val body = res.body()!!
                     prefs.displayName = body.displayName
                     prefs.loginIdentifier = body.loginIdentifier ?: ""
+                    prefs.hasAvatar = body.hasAvatar
                     Result.success(body)
                 } else {
                     Result.failure(Exception(parseErrorDetail(res.errorBody()?.string(), "Failed to update profile")))
@@ -148,6 +152,95 @@ class SyncManager(context: Context) {
                 Result.failure(Exception("Network error: ${e.localizedMessage}"))
             }
         }
+
+    suspend fun uploadAvatar(jpegBytes: ByteArray): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val reqBody = jpegBytes.toRequestBody("image/jpeg".toMediaTypeOrNull())
+            val part = MultipartBody.Part.createFormData("file", "avatar.jpg", reqBody)
+            val res = RetrofitClient.api.uploadAvatar(prefs.syncCode, prefs.syncPin, part)
+            if (res.isSuccessful) {
+                prefs.hasAvatar = true
+                prefs.bumpAvatarVersion()
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception(parseErrorDetail(res.errorBody()?.string(), "Failed to upload photo")))
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception("Network error: ${e.localizedMessage}"))
+        }
+    }
+
+    suspend fun deleteAvatar(): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val res = RetrofitClient.api.deleteAvatar(prefs.syncCode, prefs.syncPin)
+            if (res.isSuccessful) {
+                prefs.hasAvatar = false
+                prefs.bumpAvatarVersion()
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception(parseErrorDetail(res.errorBody()?.string(), "Failed to remove photo")))
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception("Network error: ${e.localizedMessage}"))
+        }
+    }
+
+    suspend fun updateSyncCode(newSyncCode: String): Result<AccountAuthResponse> = withContext(Dispatchers.IO) {
+        try {
+            val res = RetrofitClient.api.updateSyncCode(
+                syncCode = prefs.syncCode,
+                syncPin = prefs.syncPin,
+                request = SyncCodeUpdateRequest(newSyncCode = newSyncCode.trim().uppercase())
+            )
+            if (res.isSuccessful && res.body() != null) {
+                val body = res.body()!!
+                prefs.syncCode = body.syncCode
+                prefs.bumpAvatarVersion()
+                Result.success(body)
+            } else {
+                Result.failure(Exception(parseErrorDetail(res.errorBody()?.string(), "Failed to update Sync Code")))
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception("Network error: ${e.localizedMessage}"))
+        }
+    }
+
+    suspend fun changePin(currentPin: String, newPin: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val cleanNew = newPin.trim()
+            val res = RetrofitClient.api.changePin(
+                syncCode = prefs.syncCode,
+                syncPin = prefs.syncPin,
+                request = PinChangeRequest(currentPin = currentPin.trim(), newPin = cleanNew)
+            )
+            if (res.isSuccessful) {
+                prefs.syncPin = cleanNew
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception(parseErrorDetail(res.errorBody()?.string(), "Failed to change PIN")))
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception("Network error: ${e.localizedMessage}"))
+        }
+    }
+
+    suspend fun deleteAccount(pin: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val res = RetrofitClient.api.deleteAccount(
+                syncCode = prefs.syncCode,
+                syncPin = prefs.syncPin,
+                request = DeleteAccountRequest(pin = pin.trim())
+            )
+            if (res.isSuccessful) {
+                prefs.clear()
+                Result.success(Unit)
+            } else {
+                Result.failure(Exception(parseErrorDetail(res.errorBody()?.string(), "Incorrect PIN or deletion failed")))
+            }
+        } catch (e: Exception) {
+            Result.failure(Exception("Network error: ${e.localizedMessage}"))
+        }
+    }
 
     suspend fun fetchFriends(): Result<FriendsListResponse> = withContext(Dispatchers.IO) {
         try {
@@ -558,12 +651,14 @@ class SyncManager(context: Context) {
                 }
             }
 
-            // Refresh profile silently so displayName/loginIdentifier stay up to date
+            // Refresh profile silently so displayName/loginIdentifier/hasAvatar stay up to date
             try {
                 val meRes = RetrofitClient.api.getProfile(prefs.syncCode, prefs.syncPin)
                 if (meRes.isSuccessful && meRes.body() != null) {
-                    prefs.displayName = meRes.body()!!.displayName
-                    prefs.loginIdentifier = meRes.body()!!.loginIdentifier ?: ""
+                    val me = meRes.body()!!
+                    prefs.displayName = me.displayName
+                    prefs.loginIdentifier = me.loginIdentifier ?: ""
+                    prefs.hasAvatar = me.hasAvatar
                 }
             } catch (_: Exception) {
             }

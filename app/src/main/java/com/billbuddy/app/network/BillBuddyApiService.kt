@@ -39,6 +39,41 @@ interface BillBuddyApiService {
         @Body request: ProfileUpdateRequest
     ): Response<AccountAuthResponse>
 
+    @Multipart
+    @POST("api/account/avatar")
+    suspend fun uploadAvatar(
+        @Header("X-Sync-Code") syncCode: String,
+        @Header("X-Sync-Pin") syncPin: String,
+        @Part file: MultipartBody.Part
+    ): Response<ResponseBody>
+
+    @DELETE("api/account/avatar")
+    suspend fun deleteAvatar(
+        @Header("X-Sync-Code") syncCode: String,
+        @Header("X-Sync-Pin") syncPin: String
+    ): Response<ResponseBody>
+
+    @PUT("api/account/sync-code")
+    suspend fun updateSyncCode(
+        @Header("X-Sync-Code") syncCode: String,
+        @Header("X-Sync-Pin") syncPin: String,
+        @Body request: SyncCodeUpdateRequest
+    ): Response<AccountAuthResponse>
+
+    @PUT("api/account/pin")
+    suspend fun changePin(
+        @Header("X-Sync-Code") syncCode: String,
+        @Header("X-Sync-Pin") syncPin: String,
+        @Body request: PinChangeRequest
+    ): Response<ResponseBody>
+
+    @POST("api/account/delete")
+    suspend fun deleteAccount(
+        @Header("X-Sync-Code") syncCode: String,
+        @Header("X-Sync-Pin") syncPin: String,
+        @Body request: DeleteAccountRequest
+    ): Response<ResponseBody>
+
     @GET("api/friends")
     suspend fun getFriends(
         @Header("X-Sync-Code") syncCode: String,

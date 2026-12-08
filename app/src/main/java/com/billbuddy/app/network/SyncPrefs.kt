@@ -21,12 +21,28 @@ class SyncPrefs(context: Context) {
         get() = prefs.getString("display_name", "") ?: ""
         set(value) = prefs.edit().putString("display_name", value.trim()).apply()
 
+    var hasAvatar: Boolean
+        get() = prefs.getBoolean("has_avatar", false)
+        set(value) = prefs.edit().putBoolean("has_avatar", value).apply()
+
+    var avatarVersion: Long
+        get() = prefs.getLong("avatar_version", 1L)
+        set(value) = prefs.edit().putLong("avatar_version", value).apply()
+
     var lastSyncedAt: Long
         get() = prefs.getLong("last_synced_at", 0L)
         set(value) = prefs.edit().putLong("last_synced_at", value).apply()
 
     val isPaired: Boolean
         get() = syncCode.isNotBlank() && syncPin.isNotBlank()
+
+    fun bumpAvatarVersion() {
+        avatarVersion = System.currentTimeMillis()
+    }
+
+    fun getAvatarUrl(targetSyncCode: String): String {
+        return "${RetrofitClient.BASE_URL}api/account/avatar/${targetSyncCode.trim().uppercase()}?v=$avatarVersion"
+    }
 
     fun setGroupMeta(groupUuid: String, isOwner: Boolean, ownerName: String?) {
         prefs.edit()
