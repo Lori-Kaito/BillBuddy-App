@@ -56,6 +56,15 @@ class GroupsActivity : AppCompatActivity() {
         setupBackPressedCallback()
     }
 
+    override fun onResume() {
+        super.onResume()
+        viewModel.groupsWithCalculations.value?.let { groups ->
+            if (groups.isNotEmpty()) {
+                bindGroupsWithCreatorLabels(groups)
+            }
+        }
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         val friendsItem = menu.add(Menu.NONE, MENU_FRIENDS, Menu.NONE, "Friends")
         AppCompatResources.getDrawable(this, R.drawable.ic_friends)?.mutate()?.let { icon ->
@@ -104,7 +113,25 @@ class GroupsActivity : AppCompatActivity() {
             } else {
                 binding.rvGroups.visibility = View.VISIBLE
                 binding.tvEmptyGroups.visibility = View.GONE
-                adapter.submitList(groups)
+                bindGroupsWithCreatorLabels(groups)
+            }
+        }
+    }
+
+    private fun bindGroupsWithCreatorLabels(groups: List<GroupWithDetails>) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            val db = BillBuddyDatabase.getDatabase(this@GroupsActivity)
+            val creatorMap = db.groupDao().getAllGroupsSync().associate { entity ->
+                val ownerName = syncPrefs.getGroupOwnerName(entity.groupUuid)
+                val label = when {
+                    !syncPrefs.isPaired || syncPrefs.isGroupOwner(entity.groupUuid) -> "Created by You"
+                    !ownerName.isNullOrBlank() -> "Created by $ownerName"
+                    else -> "Shared Group"
+                }
+                entity.id to label
+            }
+            withContext(Dispatchers.Main) {
+                adapter.submitList(groups, creatorMap)
             }
         }
     }
@@ -257,9 +284,11 @@ class GroupsAdapter(
 ) : RecyclerView.Adapter<GroupsAdapter.GroupViewHolder>() {
 
     private var groups = listOf<GroupWithDetails>()
+    private var creatorLabels = mapOf<Long, String>()
 
-    fun submitList(newGroups: List<GroupWithDetails>) {
+    fun submitList(newGroups: List<GroupWithDetails>, newCreatorLabels: Map<Long, String> = emptyMap()) {
         groups = newGroups
+        creatorLabels = newCreatorLabels
         notifyDataSetChanged()
     }
 
@@ -304,7 +333,13 @@ class GroupsAdapter(
         fun bind(group: GroupWithDetails) {
             binding.tvGroupName.text = group.name
             binding.tvGroupDescription.text = group.description ?: "No description"
-            binding.tvMemberCount.text = "${group.memberCount} members"
+
+            val creatorText = creatorLabels[group.id]
+            binding.tvMemberCount.text = if (!creatorText.isNullOrBlank()) {
+                "$creatorText • ${group.memberCount} members"
+            } else {
+                "${group.memberCount} members"
+            }
 
             val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
             binding.tvTotalExpenses.text = format.format(group.totalExpenses)

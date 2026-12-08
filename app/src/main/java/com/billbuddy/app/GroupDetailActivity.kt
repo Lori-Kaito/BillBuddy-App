@@ -72,6 +72,11 @@ class GroupDetailActivity : AppCompatActivity() {
         setupBackPressedCallback()
     }
 
+    override fun onResume() {
+        super.onResume()
+        currentGroup?.let { updateGroupHeader(it) }
+    }
+
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
         menu.add(Menu.NONE, MENU_SHARE_GROUP, Menu.NONE, "Share")
             .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
@@ -302,19 +307,24 @@ class GroupDetailActivity : AppCompatActivity() {
         }, 100)
     }
 
+    private fun updateGroupHeader(group: ExpenseGroup) {
+        supportActionBar?.title = group.name
+        val ownerName = syncPrefs.getGroupOwnerName(group.groupUuid)
+        val isOwner = syncPrefs.isGroupOwner(group.groupUuid)
+        val baseDesc = group.description ?: "No description"
+        val creatorLabel = when {
+            !syncPrefs.isPaired || isOwner -> "Created by You"
+            !ownerName.isNullOrBlank() -> "Created by $ownerName"
+            else -> "Shared Group"
+        }
+        binding.tvGroupDescription.text = "$baseDesc • $creatorLabel"
+    }
+
     private fun observeData() {
         viewModel.group.observe(this) { group ->
             currentGroup = group
             group?.let {
-                supportActionBar?.title = it.name
-                val ownerName = syncPrefs.getGroupOwnerName(it.groupUuid)
-                val isOwner = syncPrefs.isGroupOwner(it.groupUuid)
-                val baseDesc = it.description ?: "No description"
-                binding.tvGroupDescription.text = if (!isOwner && !ownerName.isNullOrBlank()) {
-                    "$baseDesc • Shared by $ownerName"
-                } else {
-                    baseDesc
-                }
+                updateGroupHeader(it)
                 invalidateOptionsMenu()
             }
         }
