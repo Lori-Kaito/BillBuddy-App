@@ -1,16 +1,18 @@
 package com.billbuddy.app
 
 import androidx.room.Entity
-import androidx.room.PrimaryKey
 import androidx.room.ForeignKey
 import androidx.room.Index
+import androidx.room.PrimaryKey
 import java.util.Date
+import java.util.UUID
 
 @Entity(
     tableName = "expenses",
     indices = [
         Index(value = ["groupId"]),
-        Index(value = ["categoryId"])
+        Index(value = ["categoryId"]),
+        Index(value = ["clientUuid"], unique = true)
     ]
 )
 data class Expense(
@@ -31,7 +33,8 @@ data class Expense(
     val loanFrequency: String? = null, // "MONTHLY" or "YEARLY"
     val totalInstallments: Int = 0,
     val paidInstallments: Int = 0,
-    val nextDueDate: Date? = null
+    val nextDueDate: Date? = null,
+    val clientUuid: String = UUID.randomUUID().toString()
 )
 
 @Entity(tableName = "categories")
@@ -44,14 +47,18 @@ data class Category(
     val isDefault: Boolean = true
 )
 
-@Entity(tableName = "groups")
+@Entity(
+    tableName = "groups",
+    indices = [Index(value = ["groupUuid"], unique = true)]
+)
 data class ExpenseGroup(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
     val name: String,
     val description: String? = null,
     val createdAt: Date = Date(),
-    val updatedAt: Date = Date()
+    val updatedAt: Date = Date(),
+    val groupUuid: String = UUID.randomUUID().toString()
 )
 
 @Entity(
@@ -65,7 +72,8 @@ data class ExpenseGroup(
         )
     ],
     indices = [
-        Index(value = ["groupId"])
+        Index(value = ["groupId"]),
+        Index(value = ["memberUuid"], unique = true)
     ]
 )
 data class GroupMember(
@@ -73,7 +81,8 @@ data class GroupMember(
     val id: Long = 0,
     val groupId: Long,
     val name: String,
-    val createdAt: Date = Date()
+    val memberUuid: String = java.util.UUID.randomUUID().toString(),
+    val linkedSyncCode: String? = null
 )
 
 @Entity(
@@ -105,4 +114,12 @@ data class ExpenseSplit(
     val amount: Double,
     val isPaid: Boolean = false,
     val paidAt: Date? = null
+)
+
+@Entity(tableName = "sync_tombstones")
+data class SyncTombstone(
+    @PrimaryKey
+    val uuid: String,
+    val entityType: String,
+    val deletedAt: Date = Date()
 )

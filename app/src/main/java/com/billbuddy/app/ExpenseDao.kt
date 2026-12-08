@@ -19,6 +19,15 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE id = :id")
     suspend fun getExpenseById(id: Long): Expense?
 
+    @Query("SELECT * FROM expenses")
+    suspend fun getAllExpensesSync(): List<Expense>
+
+    @Query("SELECT * FROM expenses WHERE clientUuid = :clientUuid LIMIT 1")
+    suspend fun getExpenseByClientUuid(clientUuid: String): Expense?
+
+    @Query("DELETE FROM expenses WHERE clientUuid = :clientUuid")
+    suspend fun deleteByClientUuid(clientUuid: String)
+
     @Query("SELECT * FROM expenses WHERE isPersonal = 1 AND isLoan = 1 AND paidInstallments < totalInstallments AND nextDueDate IS NOT NULL")
     suspend fun getActiveLoansSync(): List<Expense>
 
@@ -211,6 +220,9 @@ interface GroupDao {
     @Delete
     suspend fun delete(group: ExpenseGroup)
 
+    @Query("DELETE FROM groups WHERE groupUuid = :groupUuid")
+    suspend fun deleteByGroupUuid(groupUuid: String)
+
     @Query("SELECT * FROM groups ORDER BY createdAt DESC")
     suspend fun getAllGroupsSync(): List<ExpenseGroup>
 
@@ -276,6 +288,9 @@ interface ExpenseSplitDao {
 
     @Update
     suspend fun update(split: ExpenseSplit)
+
+    @Query("DELETE FROM expense_splits WHERE expenseId = :expenseId")
+    suspend fun deleteSplitsForExpense(expenseId: Long)
 
     @Query("UPDATE expense_splits SET isPaid = :isPaid, paidAt = :paidAt WHERE id = :splitId")
     suspend fun updatePaymentStatus(splitId: Long, isPaid: Boolean, paidAt: Date?)
@@ -365,3 +380,15 @@ data class MemberBalance(
     val owedAmount: Double,
     val paidAmount: Double
 )
+
+@Dao
+interface SyncTombstoneDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(tombstone: SyncTombstone)
+
+    @Query("SELECT * FROM sync_tombstones")
+    suspend fun getAllSync(): List<SyncTombstone>
+
+    @Query("DELETE FROM sync_tombstones WHERE uuid IN (:uuids)")
+    suspend fun deleteByUuids(uuids: List<String>)
+}

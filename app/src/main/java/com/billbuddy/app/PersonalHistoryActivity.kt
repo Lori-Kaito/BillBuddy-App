@@ -26,6 +26,10 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.billbuddy.app.databinding.ActivityPersonalHistoryBinding
@@ -90,6 +94,17 @@ class PersonalHistoryActivity : AppCompatActivity() {
         binding.rvPersonalHistory.layoutManager = LinearLayoutManager(this)
         binding.rvPersonalHistory.adapter = adapter
 
+        val verticalPad = (4 * resources.displayMetrics.density).toInt()
+        (binding.chipFilterAll.parent as? ViewGroup)?.apply {
+            clipChildren = false
+            clipToPadding = false
+            setPadding(paddingLeft, verticalPad, paddingRight, verticalPad)
+            (parent as? ViewGroup)?.apply {
+                clipChildren = false
+                clipToPadding = false
+            }
+        }
+
         styleChipForTheme(binding.chipFilterAll)
         styleChipForTheme(binding.chipFilterActiveLoans)
         styleChipForTheme(binding.chipFilterCompleted)
@@ -135,7 +150,7 @@ class PersonalHistoryActivity : AppCompatActivity() {
             intArrayOf(-android.R.attr.state_checked)
         )
 
-        chip.chipStrokeWidth = 2f
+        chip.chipStrokeWidth = 1.5f * resources.displayMetrics.density
         chip.chipBackgroundColor = ColorStateList(states, intArrayOf(primaryColor, Color.TRANSPARENT))
         chip.setTextColor(ColorStateList(states, intArrayOf(Color.WHITE, uncheckedTextAndStroke)))
         chip.chipStrokeColor = ColorStateList(states, intArrayOf(primaryColor, uncheckedTextAndStroke))
@@ -685,27 +700,19 @@ class PersonalHistoryActivity : AppCompatActivity() {
             .setTitle("Delete Expense")
             .setMessage("Are you sure you want to delete '${expense.title}'?")
             .setPositiveButton("Delete") { _, _ ->
-                val expenseToDelete = Expense(
-                    id = expense.id,
-                    title = expense.title,
-                    amount = expense.amount,
-                    categoryId = expense.categoryId,
-                    date = expense.date,
-                    notes = expense.notes,
-                    receiptImagePath = expense.receiptImagePath,
-                    isPersonal = expense.isPersonal,
-                    groupId = expense.groupId,
-                    paidById = expense.paidById,
-                    createdAt = expense.createdAt,
-                    updatedAt = expense.updatedAt,
-                    isLoan = expense.isLoan,
-                    loanFrequency = expense.loanFrequency,
-                    totalInstallments = expense.totalInstallments,
-                    paidInstallments = expense.paidInstallments,
-                    nextDueDate = expense.nextDueDate
-                )
-                viewModel.deleteExpense(expenseToDelete)
-                Toast.makeText(this, "Expense deleted", Toast.LENGTH_SHORT).show()
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val db = BillBuddyDatabase.getDatabase(this@PersonalHistoryActivity)
+                    val realExpense = db.expenseDao().getExpenseById(expense.id)
+                    if (realExpense != null) {
+                        db.syncTombstoneDao().insert(
+                            SyncTombstone(uuid = realExpense.clientUuid, entityType = "EXPENSE")
+                        )
+                        viewModel.deleteExpense(realExpense)
+                    }
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(this@PersonalHistoryActivity, "Expense deleted", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()

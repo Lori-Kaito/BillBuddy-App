@@ -3,19 +3,28 @@ package com.billbuddy.app
 import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.billbuddy.app.databinding.ActivityGroupsBinding
 import com.billbuddy.app.databinding.ItemGroupBinding
+import com.billbuddy.app.network.SyncManager
+import com.billbuddy.app.network.SyncPrefs
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.NumberFormat
+import java.util.Date
 import java.util.Locale
 
 class GroupsActivity : AppCompatActivity() {
@@ -23,6 +32,12 @@ class GroupsActivity : AppCompatActivity() {
     private lateinit var binding: ActivityGroupsBinding
     private lateinit var viewModel: GroupsViewModel
     private lateinit var adapter: GroupsAdapter
+    private lateinit var syncManager: SyncManager
+    private lateinit var syncPrefs: SyncPrefs
+
+    companion object {
+        private const val MENU_FRIENDS = 1001
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,10 +45,18 @@ class GroupsActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         viewModel = ViewModelProvider(this)[GroupsViewModel::class.java]
+        syncManager = SyncManager(this)
+        syncPrefs = SyncPrefs(this)
 
         setupUI()
         observeData()
         setupBackPressedCallback()
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menu.add(Menu.NONE, MENU_FRIENDS, Menu.NONE, "Friends")
+            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        return true
     }
 
     private fun setupBackPressedCallback() {
@@ -80,16 +103,58 @@ class GroupsActivity : AppCompatActivity() {
     }
 
     private fun showGroupOptions(group: GroupWithDetails) {
-        val options = arrayOf("Edit Group", "Delete Group")
+        lifecycleScope.launch(Dispatchers.IO) {
+            val db = BillBuddyDatabase.getDatabase(this@GroupsActivity)
+            val entity = db.groupDao().getGroupById(group.id) ?: return@launch
+            val members = db.groupMemberDao().getGroupMembersSync(group.id)
+            val isOwner = syncPrefs.isGroupOwner(entity.groupUuid)
 
+            withContext(Dispatchers.Main) {
+                val options = arrayOf(
+                    "Share Group with Friend",
+                    "Edit Group",
+                    if (isOwner) "Delete Group" else "Leave Shared Group"
+                )
+
+                MaterialAlertDialogBuilder(this@GroupsActivity)
+                    .setTitle("Group Options")
+                    .setItems(options) { _, which ->
+                        when (which) {
+                            0 -> FriendsDialogHelper.showShareGroupDialog(
+                                activity = this@GroupsActivity,
+                                syncManager = syncManager,
+                                groupUuid = entity.groupUuid,
+                                groupName = entity.name,
+                                currentMembers = members
+                            ) {}
+                            1 -> showEditGroupDialog(group)
+                            2 -> {
+                                if (isOwner) showDeleteGroupConfirmation(group)
+                                else showLeaveGroupConfirmation(entity)
+                            }
+                        }
+                    }
+                    .show()
+            }
+        }
+    }
+
+    private fun showLeaveGroupConfirmation(entity: ExpenseGroup) {
         MaterialAlertDialogBuilder(this)
-            .setTitle("Group Options")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> showEditGroupDialog(group)
-                    1 -> showDeleteGroupConfirmation(group)
+            .setTitle("Leave Shared Group")
+            .setMessage("Leave '${entity.name}'? The group will remain intact for the other members.")
+            .setPositiveButton("Leave") { _, _ ->
+                lifecycleScope.launch {
+                    syncManager.leaveSharedGroup(entity.groupUuid)
+                        .onSuccess {
+                            Toast.makeText(this@GroupsActivity, "Left '${entity.name}'", Toast.LENGTH_SHORT).show()
+                        }
+                        .onFailure { err ->
+                            Toast.makeText(this@GroupsActivity, err.message, Toast.LENGTH_LONG).show()
+                        }
                 }
             }
+            .setNegativeButton("Cancel", null)
             .show()
     }
 
@@ -109,14 +174,19 @@ class GroupsActivity : AppCompatActivity() {
                 val description = etGroupDescription.text.toString().trim()
 
                 if (name.isNotEmpty()) {
-                    val updatedGroup = ExpenseGroup(
-                        id = group.id,
-                        name = name,
-                        description = description.ifBlank { null },
-                        createdAt = group.createdAt,
-                        updatedAt = java.util.Date()
-                    )
-                    viewModel.updateGroup(updatedGroup)
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        val db = BillBuddyDatabase.getDatabase(this@GroupsActivity)
+                        val existing = db.groupDao().getGroupById(group.id)
+                        if (existing != null) {
+                            viewModel.updateGroup(
+                                existing.copy(
+                                    name = name,
+                                    description = description.ifBlank { null },
+                                    updatedAt = Date()
+                                )
+                            )
+                        }
+                    }
                 }
             }
             .setNegativeButton("Cancel", null)
@@ -144,14 +214,16 @@ class GroupsActivity : AppCompatActivity() {
             .setTitle("Delete Group")
             .setMessage(messageBuilder.toString())
             .setPositiveButton("Delete") { _, _ ->
-                val groupToDelete = ExpenseGroup(
-                    id = group.id,
-                    name = group.name,
-                    description = group.description,
-                    createdAt = group.createdAt,
-                    updatedAt = group.updatedAt
-                )
-                viewModel.deleteGroup(groupToDelete)
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val db = BillBuddyDatabase.getDatabase(this@GroupsActivity)
+                    val existing = db.groupDao().getGroupById(group.id)
+                    if (existing != null) {
+                        db.syncTombstoneDao().insert(
+                            SyncTombstone(uuid = existing.groupUuid, entityType = "GROUP")
+                        )
+                        viewModel.deleteGroup(existing)
+                    }
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -161,6 +233,12 @@ class GroupsActivity : AppCompatActivity() {
         return when (item.itemId) {
             android.R.id.home -> {
                 finish()
+                true
+            }
+            MENU_FRIENDS -> {
+                FriendsDialogHelper.showFriendsDialog(this, syncManager) {
+                    lifecycleScope.launch { syncManager.syncNow() }
+                }
                 true
             }
             else -> super.onOptionsItemSelected(item)

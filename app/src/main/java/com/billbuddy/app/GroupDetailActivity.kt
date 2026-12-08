@@ -3,27 +3,33 @@ package com.billbuddy.app
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.graphics.Paint
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
+import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.Toast
-import android.graphics.Color
-import android.graphics.Paint
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.billbuddy.app.databinding.ActivityGroupDetailBinding
 import com.billbuddy.app.databinding.ItemGroupExpenseBinding
 import com.billbuddy.app.databinding.ItemGroupMemberBinding
+import com.billbuddy.app.network.SyncManager
+import com.billbuddy.app.network.SyncPrefs
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
@@ -35,10 +41,18 @@ class GroupDetailActivity : AppCompatActivity() {
     private lateinit var viewModel: GroupDetailViewModel
     private lateinit var memberAdapter: GroupMemberAdapter
     private lateinit var expenseAdapter: GroupExpenseAdapter
+    private lateinit var syncManager: SyncManager
+    private lateinit var syncPrefs: SyncPrefs
     private var groupId: Long = 0
+    private var currentGroup: ExpenseGroup? = null
     private var categories = listOf<Category>()
     private var allExpenses = listOf<Expense>()
     private var focusedExpense: Expense? = null
+
+    companion object {
+        private const val MENU_SHARE_GROUP = 2001
+        private const val MENU_LEAVE_GROUP = 2002
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,6 +60,8 @@ class GroupDetailActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         groupId = intent.getLongExtra("group_id", 0)
+        syncManager = SyncManager(this)
+        syncPrefs = SyncPrefs(this)
         viewModel = ViewModelProvider(
             this,
             GroupDetailViewModelFactory(application, groupId)
@@ -54,6 +70,17 @@ class GroupDetailActivity : AppCompatActivity() {
         setupUI()
         observeData()
         setupBackPressedCallback()
+    }
+
+    override fun onCreateOptionsMenu(menu: Menu): Boolean {
+        menu.add(Menu.NONE, MENU_SHARE_GROUP, Menu.NONE, "Share")
+            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        val grp = currentGroup
+        if (grp != null && !syncPrefs.isGroupOwner(grp.groupUuid)) {
+            menu.add(Menu.NONE, MENU_LEAVE_GROUP, Menu.NONE, "Leave Group")
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER)
+        }
+        return true
     }
 
     private fun setupBackPressedCallback() {
@@ -104,7 +131,31 @@ class GroupDetailActivity : AppCompatActivity() {
         }
 
         binding.btnAddMember.setOnClickListener {
-            showAddMemberDialog()
+            val grp = currentGroup
+            if (syncPrefs.isPaired && grp != null) {
+                val choices = arrayOf(
+                    "Share with BillBuddy Friend (Live Sync)",
+                    "Add Name-Only Member"
+                )
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("Add Member to Group")
+                    .setItems(choices) { _, which ->
+                        if (which == 0) {
+                            FriendsDialogHelper.showShareGroupDialog(
+                                activity = this,
+                                syncManager = syncManager,
+                                groupUuid = grp.groupUuid,
+                                groupName = grp.name,
+                                currentMembers = viewModel.groupMembers.value ?: emptyList()
+                            ) {}
+                        } else {
+                            showAddMemberDialog()
+                        }
+                    }
+                    .show()
+            } else {
+                showAddMemberDialog()
+            }
         }
 
         loadCategories()
@@ -116,8 +167,19 @@ class GroupDetailActivity : AppCompatActivity() {
             .setTitle("Delete Expense")
             .setMessage("Delete '${expense.title}' (${format.format(expense.amount)}) from this group?\n\nMember balances will be updated automatically.")
             .setPositiveButton("Delete") { _, _ ->
-                viewModel.deleteGroupExpense(expense)
-                Toast.makeText(this, "'${expense.title}' deleted", Toast.LENGTH_SHORT).show()
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val db = BillBuddyDatabase.getDatabase(this@GroupDetailActivity)
+                    db.syncTombstoneDao().insert(
+                        SyncTombstone(uuid = expense.clientUuid, entityType = "EXPENSE")
+                    )
+                    viewModel.deleteGroupExpense(expense)
+                    if (syncPrefs.isPaired) {
+                        syncManager.syncNow()
+                    }
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(this@GroupDetailActivity, "'${expense.title}' deleted", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -214,7 +276,8 @@ class GroupDetailActivity : AppCompatActivity() {
 
     private fun handleMemberPaymentStatusChange(memberId: Long, isSettled: Boolean) {
         val memberName = memberAdapter.getMembers().find { it.id == memberId }?.name ?: "Member"
-        val expenseTitle = focusedExpense?.title ?: "expense"
+        val currentExp = focusedExpense
+        val expenseTitle = currentExp?.title ?: "expense"
 
         if (isSettled) {
             viewModel.markMemberAsSettled(memberId)
@@ -224,6 +287,16 @@ class GroupDetailActivity : AppCompatActivity() {
             Toast.makeText(this, "$memberName marked as unsettled for $expenseTitle", Toast.LENGTH_SHORT).show()
         }
 
+        if (currentExp != null) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val db = BillBuddyDatabase.getDatabase(this@GroupDetailActivity)
+                db.expenseDao().update(currentExp.copy(updatedAt = Date()))
+                if (syncPrefs.isPaired) {
+                    syncManager.syncNow()
+                }
+            }
+        }
+
         binding.root.postDelayed({
             updateProgressBar()
         }, 100)
@@ -231,9 +304,18 @@ class GroupDetailActivity : AppCompatActivity() {
 
     private fun observeData() {
         viewModel.group.observe(this) { group ->
+            currentGroup = group
             group?.let {
                 supportActionBar?.title = it.name
-                binding.tvGroupDescription.text = it.description ?: "No description"
+                val ownerName = syncPrefs.getGroupOwnerName(it.groupUuid)
+                val isOwner = syncPrefs.isGroupOwner(it.groupUuid)
+                val baseDesc = it.description ?: "No description"
+                binding.tvGroupDescription.text = if (!isOwner && !ownerName.isNullOrBlank()) {
+                    "$baseDesc • Shared by $ownerName"
+                } else {
+                    baseDesc
+                }
+                invalidateOptionsMenu()
             }
         }
 
@@ -525,6 +607,38 @@ class GroupDetailActivity : AppCompatActivity() {
                 finish()
                 true
             }
+            MENU_SHARE_GROUP -> {
+                val grp = currentGroup ?: return true
+                FriendsDialogHelper.showShareGroupDialog(
+                    activity = this,
+                    syncManager = syncManager,
+                    groupUuid = grp.groupUuid,
+                    groupName = grp.name,
+                    currentMembers = viewModel.groupMembers.value ?: emptyList()
+                ) {}
+                true
+            }
+            MENU_LEAVE_GROUP -> {
+                val grp = currentGroup ?: return true
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("Leave Shared Group")
+                    .setMessage("Leave '${grp.name}'? It will remain intact for the other members.")
+                    .setPositiveButton("Leave") { _, _ ->
+                        lifecycleScope.launch {
+                            syncManager.leaveSharedGroup(grp.groupUuid)
+                                .onSuccess {
+                                    Toast.makeText(this@GroupDetailActivity, "Left '${grp.name}'", Toast.LENGTH_SHORT).show()
+                                    finish()
+                                }
+                                .onFailure { err ->
+                                    Toast.makeText(this@GroupDetailActivity, err.message, Toast.LENGTH_LONG).show()
+                                }
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+                true
+            }
             else -> super.onOptionsItemSelected(item)
         }
     }
@@ -604,7 +718,6 @@ class GroupExpenseAdapter(
             val context = binding.root.context
             val density = context.resources.displayMetrics.density
 
-            // Card background & border state
             when {
                 isSelected && isCompleted -> {
                     binding.cardExpense.setCardBackgroundColor(ContextCompat.getColor(context, R.color.card_completed_bg))
@@ -732,7 +845,8 @@ class GroupMemberAdapter(
         }
 
         fun bind(member: GroupMember) {
-            binding.tvMemberName.text = member.name
+            val isLinked = !member.linkedSyncCode.isNullOrBlank()
+            binding.tvMemberName.text = if (isLinked) "${member.name} • Synced" else member.name
             binding.tvMemberIcon.text = member.name.firstOrNull()?.uppercaseChar()?.toString() ?: "M"
 
             val memberBalance = balances.find { it.memberId == member.id }
