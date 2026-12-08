@@ -298,13 +298,28 @@ class SyncManager(context: Context) {
         existingMemberUuid: String?
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
+            if (groupUuid.isBlank()) {
+                return@withContext Result.failure(Exception("Invalid group ID (missing UUID)."))
+            }
+
+            // 1. Push any newly created local group & members to the cloud first
+            val preSync = syncNow()
+            if (preSync.isFailure) {
+                return@withContext Result.failure(
+                    Exception(preSync.exceptionOrNull()?.message ?: "Could not sync group to cloud before sharing")
+                )
+            }
+
+            // 2. Share the group on the server
             val res = RetrofitClient.api.shareGroup(
                 syncCode = prefs.syncCode,
                 syncPin = prefs.syncPin,
-                groupUuid = groupUuid,
-                request = ShareGroupRequest(friendSyncCode, existingMemberUuid)
+                groupUuid = groupUuid.trim(),
+                request = ShareGroupRequest(friendSyncCode.trim(), existingMemberUuid)
             )
             if (res.isSuccessful && res.body() != null) {
+                // 3. Pull the updated linkedSyncCode back into local Room
+                syncNow()
                 Result.success(res.body()!!.friendName)
             } else {
                 Result.failure(Exception(parseErrorDetail(res.errorBody()?.string(), "Failed to share group")))

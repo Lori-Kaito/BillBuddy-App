@@ -3,12 +3,13 @@ package com.billbuddy.app
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.LiveData
+import androidx.lifecycle.MediatorLiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.Observer
+import androidx.lifecycle.map
 import androidx.lifecycle.switchMap
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.MediatorLiveData
-import androidx.lifecycle.map
+import com.billbuddy.app.network.AutoSyncController
 import kotlinx.coroutines.launch
 import java.util.*
 
@@ -44,6 +45,7 @@ class AddExpenseViewModel(application: Application) : AndroidViewModel(applicati
     fun saveExpense(expense: Expense, onSaved: (Long) -> Unit = {}) {
         viewModelScope.launch {
             val id = expenseDao.insert(expense)
+            AutoSyncController.triggerDebouncedSync()
             onSaved(id)
         }
     }
@@ -107,6 +109,7 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
     fun updateGroup(group: ExpenseGroup) {
         viewModelScope.launch {
             groupDao.update(group)
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
@@ -115,6 +118,7 @@ class GroupsViewModel(application: Application) : AndroidViewModel(application) 
             groupMemberDao.deleteAllGroupMembers(group.id)
             deleteGroupExpenses(group.id)
             groupDao.delete(group)
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
@@ -203,6 +207,7 @@ class GroupDetailViewModel(
         val focusedExpenseId = _selectedExpenseId.value ?: return
         viewModelScope.launch {
             expenseSplitDao.markMemberSplitAsPaidForExpense(focusedExpenseId, memberId, true, Date())
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
@@ -210,18 +215,21 @@ class GroupDetailViewModel(
         val focusedExpenseId = _selectedExpenseId.value ?: return
         viewModelScope.launch {
             expenseSplitDao.markMemberSplitAsPaidForExpense(focusedExpenseId, memberId, false, null)
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
     fun updateMember(member: GroupMember) {
         viewModelScope.launch {
             groupMemberDao.update(member)
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
     fun removeMember(member: GroupMember) {
         viewModelScope.launch {
             groupMemberDao.delete(member)
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
@@ -232,6 +240,7 @@ class GroupDetailViewModel(
                 expenseSplitDao.delete(split)
             }
             expenseDao.delete(expense)
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
@@ -246,6 +255,7 @@ class GroupDetailViewModel(
                 groupExpenses.forEach { expense ->
                     recalculateExpenseSplits(expense, memberCount, newMemberId)
                 }
+                AutoSyncController.triggerDebouncedSync()
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -267,6 +277,7 @@ class GroupDetailViewModel(
                         recalculateExpenseAfterRemoval(expense, newMemberCount)
                     }
                 }
+                AutoSyncController.triggerDebouncedSync()
             } catch (e: Exception) {
                 e.printStackTrace()
             }
@@ -334,6 +345,7 @@ class PersonalHistoryViewModel(application: Application) : AndroidViewModel(appl
                 LoanScheduler.cancelLoanReminder(getApplication<Application>(), expense.id)
             }
             expenseDao.delete(expense)
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
@@ -380,6 +392,7 @@ class PersonalHistoryViewModel(application: Application) : AndroidViewModel(appl
                 )
                 LoanScheduler.scheduleLoanReminder(appContext, updatedExpense)
             }
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
@@ -435,6 +448,7 @@ class PersonalHistoryViewModel(application: Application) : AndroidViewModel(appl
                 )
                 LoanScheduler.scheduleLoanReminder(appContext, updatedExpense)
             }
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 }
@@ -660,6 +674,7 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
             }
             expenseDao.delete(expense)
             loadCategoriesWithStats()
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
@@ -706,6 +721,7 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
                 )
                 LoanScheduler.scheduleLoanReminder(appContext, updatedExpense)
             }
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
@@ -762,6 +778,7 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
                 LoanScheduler.scheduleLoanReminder(appContext, updatedExpense)
             }
             loadCategoriesWithStats()
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
@@ -775,6 +792,7 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
             )
             categoryDao.insert(category)
             loadCategoriesWithStats()
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
@@ -782,6 +800,7 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             categoryDao.update(category)
             loadCategoriesWithStats()
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
@@ -790,6 +809,7 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
             viewModelScope.launch {
                 categoryDao.delete(category)
                 loadCategoriesWithStats()
+                AutoSyncController.triggerDebouncedSync()
             }
         }
     }
@@ -847,6 +867,7 @@ class AddGroupExpenseViewModel(application: Application) : AndroidViewModel(appl
                 groupMemberDao.insert(member)
             }
 
+            AutoSyncController.triggerDebouncedSync()
             _groupCreated.value = groupId
         }
     }
@@ -894,6 +915,7 @@ class AddGroupExpenseViewModel(application: Application) : AndroidViewModel(appl
             }
 
             expenseSplitDao.insertAll(splits)
+            AutoSyncController.triggerDebouncedSync()
         }
     }
 
