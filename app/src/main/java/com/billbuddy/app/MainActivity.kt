@@ -144,7 +144,7 @@ class MainActivity : AppCompatActivity() {
         container.addView(rgMode)
 
         val tilDisplayName = TextInputLayout(this).apply {
-            hint = "Your Display Name (e.g., RK)"
+            hint = "Your Display Name (e.g., Juan)"
             visibility = View.GONE
         }
         val etDisplayName = TextInputEditText(this)
@@ -179,7 +179,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 rbSyncCode.id -> {
                     tilDisplayName.visibility = View.VISIBLE
-                    tilId.hint = "Custom Sync Code (e.g., DELMUNDO-2026)"
+                    tilId.hint = "Custom Sync Code (e.g., BILLBUDDY-2026)"
                 }
             }
         }

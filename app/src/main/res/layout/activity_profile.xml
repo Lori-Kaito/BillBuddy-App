@@ -107,7 +107,7 @@
                             android:layout_height="52dp"
                             android:background="@color/colorPrimary"
                             android:gravity="center"
-                            android:text="R"
+                            android:text="B"
                             android:textColor="@android:color/white"
                             android:textSize="22sp"
                             android:textStyle="bold" />
