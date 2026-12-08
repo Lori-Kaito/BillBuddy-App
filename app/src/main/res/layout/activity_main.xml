@@ -26,6 +26,8 @@
     <androidx.core.widget.NestedScrollView
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:clipToPadding="false"
+        android:paddingBottom="84dp"
         app:layout_behavior="@string/appbar_scrolling_view_behavior">
 
         <LinearLayout
@@ -154,11 +156,11 @@
 
                         <ImageView
                             android:id="@+id/ivSyncIcon"
-                            android:layout_gravity="center"
-                            android:layout_height="22dp"
                             android:layout_width="22dp"
+                            android:layout_height="22dp"
+                            android:layout_gravity="center"
                             android:src="@android:drawable/ic_popup_sync"
-                            app:tint="@color/colorPrimary"/>
+                            app:tint="@color/colorPrimary" />
 
                     </com.google.android.material.card.MaterialCardView>
 
@@ -548,5 +550,17 @@
         </LinearLayout>
 
     </androidx.core.widget.NestedScrollView>
+
+    <com.google.android.material.bottomnavigation.BottomNavigationView
+        android:id="@+id/bottomNav"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        app:backgroundTint="@color/card_surface"
+        app:elevation="8dp"
+        app:itemIconTint="@color/colorPrimary"
+        app:itemTextColor="@color/text_primary"
+        app:labelVisibilityMode="labeled"
+        app:menu="@menu/menu_bottom_nav" />
 
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

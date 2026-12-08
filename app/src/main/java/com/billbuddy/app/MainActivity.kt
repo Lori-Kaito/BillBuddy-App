@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        BottomNavHelper.setup(this, binding.bottomNav, R.id.nav_home)
         updateSyncCardUI()
         if (syncPrefs.isPaired) {
             triggerSync(silent = true)
@@ -59,10 +60,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupUI() {
         setSupportActionBar(binding.toolbar)
+        BottomNavHelper.setup(this, binding.bottomNav, R.id.nav_home)
 
         binding.cardCloudSync.setOnClickListener {
             if (syncPrefs.isPaired) {
-                showPairedOptionsDialog()
+                triggerSync(silent = false)
             } else {
                 showPairDialog()
             }
@@ -110,87 +112,6 @@ class MainActivity : AppCompatActivity() {
             binding.tvSyncStatus.text = "Sign in with Email, Username, or Sync Code"
             binding.tvSyncActionBadge.text = "Sign In"
         }
-    }
-
-    private fun showPairedOptionsDialog() {
-        val idLabel = syncPrefs.loginIdentifier.ifBlank { syncPrefs.syncCode }
-        val options = arrayOf(
-            "Sync Now",
-            "Friends & Friend Requests",
-            "Account Profile & Link Email",
-            "Sign Out / Disconnect"
-        )
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("${syncPrefs.displayName.ifBlank { "Account" }} ($idLabel)")
-            .setItems(options) { _, which ->
-                when (which) {
-                    0 -> triggerSync(silent = false)
-                    1 -> FriendsDialogHelper.showFriendsDialog(this, syncManager) {
-                        triggerSync(silent = true)
-                    }
-                    2 -> showProfileSettingsDialog()
-                    3 -> {
-                        syncPrefs.clear()
-                        updateSyncCardUI()
-                        Toast.makeText(this, "Signed out from cloud sync", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            .setNegativeButton("Close", null)
-            .show()
-    }
-
-    private fun showProfileSettingsDialog() {
-        val density = resources.displayMetrics.density
-        val pad = (16 * density).toInt()
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, (12 * density).toInt(), pad, 0)
-        }
-
-        val tilName = TextInputLayout(this).apply { hint = "Display Name" }
-        val etName = TextInputEditText(this).apply { setText(syncPrefs.displayName) }
-        tilName.addView(etName)
-        container.addView(tilName)
-
-        val tilLogin = TextInputLayout(this).apply { hint = "Email or Username (for easy sign-in & friends)" }
-        val etLogin = TextInputEditText(this).apply { setText(syncPrefs.loginIdentifier) }
-        tilLogin.addView(etLogin)
-        container.addView(tilLogin)
-
-        val tilCode = TextInputLayout(this).apply { hint = "Sync Code (Read-only)" }
-        val etCode = TextInputEditText(this).apply {
-            setText(syncPrefs.syncCode)
-            isEnabled = false
-        }
-        tilCode.addView(etCode)
-        container.addView(tilCode)
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Account & Sync Profile")
-            .setView(container)
-            .setPositiveButton("Save") { _, _ ->
-                val newName = etName.text?.toString()?.trim().orEmpty()
-                val newLogin = etLogin.text?.toString()?.trim().orEmpty()
-                if (newName.isEmpty()) {
-                    Toast.makeText(this, "Display name cannot be empty", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                lifecycleScope.launch {
-                    syncManager.updateProfile(newName, newLogin)
-                        .onSuccess {
-                            updateSyncCardUI()
-                            Toast.makeText(this@MainActivity, "Profile updated!", Toast.LENGTH_SHORT).show()
-                        }
-                        .onFailure { err ->
-                            Toast.makeText(this@MainActivity, err.message, Toast.LENGTH_LONG).show()
-                        }
-                }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun showPairDialog() {

@@ -1,6 +1,7 @@
 package com.billbuddy.app
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.Menu
@@ -10,6 +11,8 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.graphics.drawable.DrawableCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -54,8 +57,12 @@ class GroupsActivity : AppCompatActivity() {
     }
 
     override fun onCreateOptionsMenu(menu: Menu): Boolean {
-        menu.add(Menu.NONE, MENU_FRIENDS, Menu.NONE, "Friends")
-            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        val friendsItem = menu.add(Menu.NONE, MENU_FRIENDS, Menu.NONE, "Friends")
+        AppCompatResources.getDrawable(this, R.drawable.ic_friends)?.mutate()?.let { icon ->
+            DrawableCompat.setTint(icon, Color.WHITE)
+            friendsItem.icon = icon
+        }
+        friendsItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
         return true
     }
 
@@ -236,9 +243,7 @@ class GroupsActivity : AppCompatActivity() {
                 true
             }
             MENU_FRIENDS -> {
-                FriendsDialogHelper.showFriendsDialog(this, syncManager) {
-                    lifecycleScope.launch { syncManager.syncNow() }
-                }
+                startActivity(Intent(this, FriendsActivity::class.java))
                 true
             }
             else -> super.onOptionsItemSelected(item)
