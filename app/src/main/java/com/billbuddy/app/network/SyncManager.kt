@@ -64,6 +64,16 @@ class SyncManager(context: Context) {
         return Date()
     }
 
+    private suspend fun deleteLocalGroupCompletely(group: ExpenseGroup) {
+        val grpExpenses = db.expenseDao().getGroupExpensesSync(group.id)
+        for (exp in grpExpenses) {
+            db.expenseSplitDao().deleteSplitsForExpense(exp.id)
+            db.expenseDao().delete(exp)
+        }
+        db.groupMemberDao().deleteAllGroupMembers(group.id)
+        db.groupDao().delete(group)
+    }
+
     private suspend fun downloadReceiptToLocal(expenseUuid: String): String? {
         return try {
             val res = RetrofitClient.api.downloadReceipt(expenseUuid)
@@ -334,8 +344,13 @@ class SyncManager(context: Context) {
     suspend fun leaveSharedGroup(groupUuid: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val res = RetrofitClient.api.leaveGroup(prefs.syncCode, prefs.syncPin, groupUuid)
-            if (res.isSuccessful) {
-                db.groupDao().deleteByGroupUuid(groupUuid)
+            if (res.isSuccessful || res.code() == 404) {
+                val existing = db.groupDao().getAllGroupsSync().firstOrNull { it.groupUuid == groupUuid }
+                if (existing != null) {
+                    deleteLocalGroupCompletely(existing)
+                } else {
+                    db.groupDao().deleteByGroupUuid(groupUuid)
+                }
                 Result.success(Unit)
             } else {
                 Result.failure(Exception(parseErrorDetail(res.errorBody()?.string(), "Failed to leave group")))
@@ -473,7 +488,20 @@ class SyncManager(context: Context) {
                 expenseDao.deleteByClientUuid(delExpUuid)
             }
             for (delGrpUuid in body.deletedGroupUuids) {
-                groupDao.deleteByGroupUuid(delGrpUuid)
+                val existing = groupDao.getAllGroupsSync().firstOrNull { it.groupUuid == delGrpUuid }
+                if (existing != null) {
+                    deleteLocalGroupCompletely(existing)
+                } else {
+                    groupDao.deleteByGroupUuid(delGrpUuid)
+                }
+            }
+
+            // Remove any local groups that no longer exist on the server (e.g. deleted by owner)
+            val activeServerGroupUuids = body.groups.map { it.groupUuid }.toSet()
+            for (localGrp in groupDao.getAllGroupsSync()) {
+                if (localGrp.groupUuid !in activeServerGroupUuids) {
+                    deleteLocalGroupCompletely(localGrp)
+                }
             }
 
             val existingCatNames = categoryDao.getAllCategoriesSync().map { it.name.lowercase().trim() }.toMutableSet()
