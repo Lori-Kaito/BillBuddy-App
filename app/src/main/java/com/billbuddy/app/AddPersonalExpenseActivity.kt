@@ -171,11 +171,20 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
         }
     }
 
+    private fun updateAmountHint() {
+        binding.tilAmount.hint = when {
+            !binding.switchIsLoan.isChecked -> "Amount"
+            selectedLoanFrequency == LoanScheduler.FREQ_YEARLY -> "Amount Per Year"
+            else -> "Amount Per Month"
+        }
+    }
+
     private fun setupLoanControls() {
         val frequencyOptions = listOf("Monthly", "Yearly / Annual")
         val freqAdapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, frequencyOptions)
         binding.actvLoanFrequency.setAdapter(freqAdapter)
         binding.actvLoanFrequency.setText(frequencyOptions[0], false)
+        updateAmountHint()
 
         binding.actvLoanFrequency.setOnItemClickListener { _, _, position, _ ->
             selectedLoanFrequency = if (position == 1) {
@@ -185,12 +194,14 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
                 binding.tilTotalInstallments.hint = "Total Months"
                 LoanScheduler.FREQ_MONTHLY
             }
+            updateAmountHint()
             updateLoanPreview()
         }
 
         binding.switchIsLoan.setOnCheckedChangeListener { _, isChecked ->
             binding.llLoanDetails.visibility = if (isChecked) View.VISIBLE else View.GONE
             binding.tilDate.hint = if (isChecked) "Start / First Due Date" else "Date"
+            updateAmountHint()
             if (isChecked) {
                 requestNotificationPermissionIfNeeded()
                 updateLoanPreview()
@@ -229,15 +240,20 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
         val total = binding.etTotalInstallments.text.toString().toIntOrNull() ?: 0
         val paid = (binding.etPaidInstallments.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
         val unitAmount = binding.etAmount.text.toString().toDoubleOrNull() ?: 0.0
-        val unitLabel = if (selectedLoanFrequency == LoanScheduler.FREQ_YEARLY) "year(s)" else "month(s)"
+        val promptUnit = if (selectedLoanFrequency == LoanScheduler.FREQ_YEARLY) "years" else "months"
 
         if (total <= 0) {
-            binding.tvLoanRemainingSummary.text = "Enter total $unitLabel to calculate remaining schedule"
+            binding.tvLoanRemainingSummary.text = "Enter total $promptUnit to calculate remaining schedule"
             return
         }
 
         val clampedPaid = paid.coerceAtMost(total)
         val remaining = total - clampedPaid
+        val unitLabel = if (selectedLoanFrequency == LoanScheduler.FREQ_YEARLY) {
+            if (remaining == 1) "yr" else "yrs."
+        } else {
+            if (remaining == 1) "mo" else "mos."
+        }
         val nextDue = LoanScheduler.calculateNextDueDate(
             startDate = selectedDate.time,
             frequency = selectedLoanFrequency,
@@ -246,14 +262,15 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
         )
 
         val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
-        val remainingBalanceText = if (unitAmount > 0) " (${format.format(remaining * unitAmount)} left)" else ""
+        val totalLoanPrefix = if (unitAmount > 0) "Total Loan: ${format.format(total * unitAmount)} • " else ""
+        val remainingBalanceText = if (unitAmount > 0) " (${format.format(remaining * unitAmount)})" else ""
 
         if (nextDue != null) {
             val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
             binding.tvLoanRemainingSummary.text =
-                "Remaining: $remaining of $total $unitLabel$remainingBalanceText • Next due: ${dateFormat.format(nextDue)}"
+                "${totalLoanPrefix}Remaining: $remaining $unitLabel left$remainingBalanceText • Next due: ${dateFormat.format(nextDue)}"
         } else {
-            binding.tvLoanRemainingSummary.text = "Completed! $total of $total $unitLabel paid"
+            binding.tvLoanRemainingSummary.text = "${totalLoanPrefix}Completed! All $total paid"
         }
     }
 

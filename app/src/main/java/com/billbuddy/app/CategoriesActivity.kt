@@ -260,7 +260,11 @@ class CategoriesActivity : AppCompatActivity() {
         layout.addView(titleValue)
 
         val amountLabel = TextView(context)
-        amountLabel.text = if (expense.isLoan) "Installment Amount" else "Amount"
+        amountLabel.text = if (expense.isLoan) {
+            if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Amount Per Year" else "Amount Per Month"
+        } else {
+            "Amount"
+        }
         amountLabel.textSize = 14f
         amountLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
         layout.addView(amountLabel)
@@ -471,7 +475,11 @@ class CategoriesActivity : AppCompatActivity() {
         container.addView(tilTitle)
 
         val tilAmount = TextInputLayout(context).apply {
-            hint = "Amount Per Payment (₱)"
+            hint = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) {
+                "Amount Per Year (₱)"
+            } else {
+                "Amount Per Month (₱)"
+            }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -597,6 +605,12 @@ class CategoriesActivity : AppCompatActivity() {
                 LoanScheduler.FREQ_YEARLY
             } else {
                 LoanScheduler.FREQ_MONTHLY
+            }
+
+            tilAmount.hint = if (freq == LoanScheduler.FREQ_YEARLY) {
+                "Amount Per Year (₱)"
+            } else {
+                "Amount Per Month (₱)"
             }
 
             if (total <= 0) {
