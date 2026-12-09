@@ -197,20 +197,25 @@ class PersonalHistoryActivity : AppCompatActivity() {
     private fun confirmMarkInstallmentPaid(expense: ExpenseWithDetails) {
         val nextNumber = expense.paidInstallments + 1
         val remainingAfter = (expense.totalInstallments - nextNumber).coerceAtLeast(0)
-        val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "year(s)" else "month(s)"
+        val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) {
+            if (remainingAfter == 1) "yr" else "yrs."
+        } else {
+            if (remainingAfter == 1) "mo" else "mos."
+        }
         val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+        val remainingBalance = format.format(remainingAfter * expense.amount)
 
         MaterialAlertDialogBuilder(this)
             .setTitle("Record Loan Payment")
             .setMessage(
                 "Mark payment #$nextNumber of ${expense.totalInstallments} (${format.format(expense.amount)}) as paid for '${expense.title}'?\n\n" +
-                        if (remainingAfter > 0) "$remainingAfter $unitLabel remaining." else "This completes the loan!"
+                        if (remainingAfter > 0) "$remainingAfter $unitLabel remaining ($remainingBalance left)." else "This completes the loan!"
             )
             .setPositiveButton("Mark Paid") { _, _ ->
                 viewModel.markNextInstallmentPaid(expense)
                 Toast.makeText(
                     this,
-                    if (remainingAfter > 0) "Payment #$nextNumber recorded ($remainingAfter left)" else "Loan fully paid!",
+                    if (remainingAfter > 0) "Payment #$nextNumber recorded ($remainingAfter $unitLabel left)" else "Loan fully paid!",
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -403,7 +408,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
             } else {
                 LoanScheduler.FREQ_MONTHLY
             }
-            val unitLabel = if (freq == LoanScheduler.FREQ_YEARLY) "year(s)" else "month(s)"
 
             if (total <= 0) {
                 tvPreview.text = "Enter at least 1 total payment"
@@ -412,15 +416,27 @@ class PersonalHistoryActivity : AppCompatActivity() {
 
             val clampedPaid = paid.coerceAtMost(total)
             val remaining = total - clampedPaid
+            val unitLabel = if (freq == LoanScheduler.FREQ_YEARLY) {
+                if (remaining == 1) "yr" else "yrs."
+            } else {
+                if (remaining == 1) "mo" else "mos."
+            }
+            val totalUnitLabel = if (freq == LoanScheduler.FREQ_YEARLY) {
+                if (total == 1) "yr" else "yrs."
+            } else {
+                if (total == 1) "mo" else "mos."
+            }
             val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
             val nextDue = LoanScheduler.calculateNextDueDate(expense.date, freq, clampedPaid, total)
 
             if (nextDue != null) {
                 val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
                 tvPreview.text =
-                    "Remaining: $remaining of $total $unitLabel (${format.format(remaining * amt)} left)\nNext due: ${dateFormat.format(nextDue)}"
+                    "Total Loan: ${format.format(total * amt)} ($total $totalUnitLabel)\n" +
+                            "Remaining: $remaining $unitLabel left (${format.format(remaining * amt)})\n" +
+                            "Next due: ${dateFormat.format(nextDue)}"
             } else {
-                tvPreview.text = "Completed ($total of $total $unitLabel paid)"
+                tvPreview.text = "Completed • Total Loan: ${format.format(total * amt)} ($total $totalUnitLabel paid)"
             }
         }
 
@@ -528,7 +544,12 @@ class PersonalHistoryActivity : AppCompatActivity() {
 
         val amountValue = TextView(context)
         val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
-        amountValue.text = format.format(expense.amount)
+        val freqSuffix = if (expense.isLoan && expense.totalInstallments > 0) {
+            if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "/yr" else "/mo"
+        } else {
+            ""
+        }
+        amountValue.text = "${format.format(expense.amount)}$freqSuffix"
         amountValue.textSize = 20f
         amountValue.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
         amountValue.setTypeface(null, android.graphics.Typeface.BOLD)
@@ -538,7 +559,12 @@ class PersonalHistoryActivity : AppCompatActivity() {
         if (expense.isLoan && expense.totalInstallments > 0) {
             val remaining = (expense.totalInstallments - expense.paidInstallments).coerceAtLeast(0)
             val freqLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Yearly / Annual" else "Monthly"
-            val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "year(s)" else "month(s)"
+            val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) {
+                if (remaining == 1) "yr" else "yrs."
+            } else {
+                if (remaining == 1) "mo" else "mos."
+            }
+            val totalLoanAmount = format.format(expense.totalInstallments * expense.amount)
             val remainingBalance = format.format(remaining * expense.amount)
             val dateFormat = SimpleDateFormat("MMMM dd, yyyy", Locale.US)
 
@@ -551,8 +577,8 @@ class PersonalHistoryActivity : AppCompatActivity() {
             val loanValue = TextView(context)
             val dueText = expense.nextDueDate?.let { "\nNext Due Date: ${dateFormat.format(it)}" } ?: "\nStatus: Completed"
             loanValue.text =
-                "Paid: ${expense.paidInstallments} of ${expense.totalInstallments} $unitLabel\n" +
-                        "Remaining: $remaining $unitLabel ($remainingBalance left)" +
+                "Total Loan: $totalLoanAmount (${expense.paidInstallments}/${expense.totalInstallments} paid)\n" +
+                        "Remaining: $remaining $unitLabel left ($remainingBalance)" +
                         dueText
             loanValue.textSize = 15f
             loanValue.setPadding(0, 8, 0, 16)
@@ -774,8 +800,14 @@ class PersonalExpenseAdapter(
             val density = context.resources.displayMetrics.density
             binding.tvExpenseTitle.text = expense.title
 
+            val hasLoanSchedule = expense.isLoan && expense.totalInstallments > 0
             val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
-            binding.tvExpenseAmount.text = format.format(expense.amount)
+            val freqSuffix = if (hasLoanSchedule) {
+                if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "/yr" else "/mo"
+            } else {
+                ""
+            }
+            binding.tvExpenseAmount.text = "${format.format(expense.amount)}$freqSuffix"
 
             binding.tvExpenseCategory.text = expense.categoryName
 
@@ -789,9 +821,7 @@ class PersonalExpenseAdapter(
                 binding.ivReceiptIndicator.visibility = View.GONE
             }
 
-            val isCompletedLoan = expense.isLoan &&
-                    expense.totalInstallments > 0 &&
-                    expense.paidInstallments >= expense.totalInstallments
+            val isCompletedLoan = hasLoanSchedule && expense.paidInstallments >= expense.totalInstallments
 
             if (isCompletedLoan) {
                 binding.root.setCardBackgroundColor(ContextCompat.getColor(context, R.color.card_completed_bg))
@@ -811,26 +841,36 @@ class PersonalExpenseAdapter(
                 binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
             }
 
-            if (expense.isLoan && expense.totalInstallments > 0) {
+            if (hasLoanSchedule) {
                 binding.llLoanTracker.visibility = View.VISIBLE
 
                 val remaining = (expense.totalInstallments - expense.paidInstallments).coerceAtLeast(0)
                 val freqLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Yearly" else "Monthly"
-                val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "yr" else "mo"
+                val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) {
+                    if (remaining == 1) "yr" else "yrs."
+                } else {
+                    if (remaining == 1) "mo" else "mos."
+                }
+                val totalLoanAmount = expense.totalInstallments * expense.amount
+                val remainingLoanAmount = remaining * expense.amount
                 val progress = ((expense.paidInstallments * 100) / expense.totalInstallments).coerceIn(0, 100)
 
                 binding.progressLoan.progress = progress
                 binding.tvLoanStatus.text =
                     "$freqLabel • ${expense.paidInstallments}/${expense.totalInstallments} paid ($remaining $unitLabel left)"
+                binding.tvLoanTotal.text = "Total Loan: ${format.format(totalLoanAmount)}"
+                binding.tvLoanRemaining.text = "Remaining: ${format.format(remainingLoanAmount)}"
 
                 if (remaining == 0) {
                     binding.tvLoanNextDue.text = "✓ Completed"
                     binding.tvLoanNextDue.setTextColor(ContextCompat.getColor(context, R.color.card_completed_amount))
+                    binding.tvLoanRemaining.setTextColor(ContextCompat.getColor(context, R.color.card_completed_amount))
                     binding.btnMarkLoanPaid.visibility = View.GONE
                 } else {
                     val dueText = expense.nextDueDate?.let { "Due: ${dateFormat.format(it)}" } ?: "Active"
                     binding.tvLoanNextDue.text = dueText
                     binding.tvLoanNextDue.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
+                    binding.tvLoanRemaining.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
                     binding.btnMarkLoanPaid.visibility = View.VISIBLE
                     binding.btnMarkLoanPaid.setOnClickListener {
                         onMarkPaidClick(expense)
