@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.MenuItem
 import android.view.View
 import android.widget.ArrayAdapter
@@ -21,13 +23,21 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
 import com.billbuddy.app.databinding.ActivityAddGroupExpenseBinding
+import com.billbuddy.app.network.FriendItem
+import com.billbuddy.app.network.SyncManager
+import com.billbuddy.app.network.SyncPrefs
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
@@ -37,6 +47,9 @@ class AddGroupExpenseActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityAddGroupExpenseBinding
     private lateinit var viewModel: AddGroupExpenseViewModel
+    private lateinit var syncManager: SyncManager
+    private lateinit var syncPrefs: SyncPrefs
+
     private var currentPhotoPath: String? = null
     private var selectedDate: Calendar = Calendar.getInstance()
     private var selectedCategoryId: Long = 0
@@ -44,6 +57,7 @@ class AddGroupExpenseActivity : AppCompatActivity() {
     private var availableCategories: List<Category> = emptyList()
 
     private var allGroupMembers = listOf<GroupMember>()
+    private var pendingGroupFriendShares = listOf<FriendItem>()
 
     // Group state: supports both adding to an existing group and creating a new one
     private var createdGroupId: Long = 0
@@ -90,6 +104,8 @@ class AddGroupExpenseActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         viewModel = ViewModelProvider(this)[AddGroupExpenseViewModel::class.java]
+        syncManager = SyncManager(this)
+        syncPrefs = SyncPrefs(this)
 
         val existingGroupId = intent.getLongExtra("group_id", 0L)
 
@@ -106,7 +122,7 @@ class AddGroupExpenseActivity : AppCompatActivity() {
             binding.scrollView.visibility = View.VISIBLE
             viewModel.loadGroupMembers(existingGroupId)
         } else {
-            // Opened from MainActivity: create a new group first
+            // Opened from MainActivity or GroupsActivity: create a new group first
             showMemberCountDialog()
         }
     }
@@ -196,10 +212,10 @@ class AddGroupExpenseActivity : AppCompatActivity() {
     }
 
     private fun setupAmountWatcher() {
-        binding.etAmount.addTextChangedListener(object : android.text.TextWatcher {
+        binding.etAmount.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: android.text.Editable?) {
+            override fun afterTextChanged(s: Editable?) {
                 updateShareDisplay()
             }
         })
@@ -217,6 +233,7 @@ class AddGroupExpenseActivity : AppCompatActivity() {
                 binding.loadingLayout.visibility = View.GONE
                 binding.scrollView.visibility = View.VISIBLE
 
+                linkPendingFriendsToCreatedGroup(groupId)
                 viewModel.loadGroupMembers(groupId)
             }
         }
@@ -225,6 +242,38 @@ class AddGroupExpenseActivity : AppCompatActivity() {
             if (isGroupCreated) {
                 allGroupMembers = members
                 setupShareDisplay(members)
+            }
+        }
+    }
+
+    private fun linkPendingFriendsToCreatedGroup(groupId: Long) {
+        val friendsToShare = pendingGroupFriendShares.distinctBy { it.syncCode }
+        if (friendsToShare.isEmpty() || !syncPrefs.isPaired) return
+        pendingGroupFriendShares = emptyList()
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            val db = BillBuddyDatabase.getDatabase(this@AddGroupExpenseActivity)
+            val group = db.groupDao().getGroupById(groupId) ?: return@launch
+            val members = db.groupMemberDao().getGroupMembersSync(groupId)
+            val usedMemberUuids = mutableSetOf<String>()
+
+            for (friend in friendsToShare) {
+                val matchedMember = members.firstOrNull { member ->
+                    member.memberUuid !in usedMemberUuids &&
+                            member.linkedSyncCode.isNullOrBlank() &&
+                            member.name.equals(friend.displayName.trim(), ignoreCase = true)
+                }
+                matchedMember?.let { usedMemberUuids.add(it.memberUuid) }
+
+                syncManager.shareGroupWithFriend(
+                    groupUuid = group.groupUuid,
+                    friendSyncCode = friend.syncCode,
+                    existingMemberUuid = matchedMember?.memberUuid
+                )
+            }
+            syncManager.syncNow()
+            withContext(Dispatchers.Main) {
+                viewModel.loadGroupMembers(groupId)
             }
         }
     }
@@ -283,9 +332,52 @@ class AddGroupExpenseActivity : AppCompatActivity() {
         val dialogView = layoutInflater.inflate(R.layout.dialog_create_group_with_members, null)
         val etGroupName = dialogView.findViewById<TextInputEditText>(R.id.etGroupName)
         val etGroupDescription = dialogView.findViewById<TextInputEditText>(R.id.etGroupDescription)
+        val btnPickFriend = dialogView.findViewById<MaterialButton>(R.id.btnPickFriend)
         val membersContainer = dialogView.findViewById<android.widget.LinearLayout>(R.id.llMembersContainer)
-        val btnCancel = dialogView.findViewById<com.google.android.material.button.MaterialButton>(R.id.btnDialogCancel)
-        val btnCreateGroup = dialogView.findViewById<com.google.android.material.button.MaterialButton>(R.id.btnDialogCreateGroup)
+        val btnCancel = dialogView.findViewById<MaterialButton>(R.id.btnDialogCancel)
+        val btnCreateGroup = dialogView.findViewById<MaterialButton>(R.id.btnDialogCreateGroup)
+
+        val memberInputs = mutableListOf<TextInputEditText>()
+        val selectedFriendsBySlot = mutableMapOf<Int, FriendItem>()
+        var cachedFriends = listOf<FriendItem>()
+        var isProgrammaticEdit = false
+
+        fun updateFriendPickerButton() {
+            if (cachedFriends.isEmpty()) {
+                btnPickFriend.visibility = View.GONE
+                return
+            }
+            val selectedCodes = selectedFriendsBySlot.values.map { it.syncCode }.toSet()
+            val remainingFriends = cachedFriends.count { it.syncCode !in selectedCodes }
+            val openSlots = memberInputs.indices.count { idx ->
+                idx !in selectedFriendsBySlot && memberInputs[idx].text?.toString()?.trim().isNullOrEmpty()
+            }
+            btnPickFriend.visibility = View.VISIBLE
+            btnPickFriend.isEnabled = remainingFriends > 0 && openSlots > 0
+            btnPickFriend.text = when {
+                remainingFriends == 0 -> "All Friends Added"
+                openSlots == 0 -> "All Member Slots Filled"
+                else -> "+ Pick Friend ($remainingFriends available)"
+            }
+        }
+
+        fun highlightLiveDuplicates() {
+            val counts = mutableMapOf<String, Int>()
+            memberInputs.forEach { input ->
+                val key = input.text?.toString()?.trim()?.lowercase().orEmpty()
+                if (key.isNotEmpty()) {
+                    counts[key] = (counts[key] ?: 0) + 1
+                }
+            }
+            memberInputs.forEach { input ->
+                val key = input.text?.toString()?.trim()?.lowercase().orEmpty()
+                if (key.isNotEmpty() && (counts[key] ?: 0) > 1) {
+                    input.error = "Duplicate member name"
+                } else if (input.error == "Duplicate member name") {
+                    input.error = null
+                }
+            }
+        }
 
         membersContainer.removeAllViews()
         repeat(memberCount) { index ->
@@ -299,7 +391,105 @@ class AddGroupExpenseActivity : AppCompatActivity() {
             layoutParams.bottomMargin = 24
             memberInput.layoutParams = layoutParams
 
+            memberInput.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    if (!isProgrammaticEdit) {
+                        val linkedFriend = selectedFriendsBySlot[index]
+                        val currentText = s?.toString()?.trim().orEmpty()
+                        if (linkedFriend != null && !currentText.equals(linkedFriend.displayName.trim(), ignoreCase = true)) {
+                            selectedFriendsBySlot.remove(index)
+                            memberInput.hint = "Member ${index + 1} Name"
+                        }
+                        updateFriendPickerButton()
+                    }
+                    highlightLiveDuplicates()
+                }
+            })
+
+            memberInputs.add(memberInput)
             membersContainer.addView(memberInput)
+        }
+
+        if (syncPrefs.isPaired) {
+            lifecycleScope.launch {
+                syncManager.fetchFriends().onSuccess { data ->
+                    cachedFriends = data.friends.distinctBy { it.syncCode }
+                    updateFriendPickerButton()
+                }
+            }
+        }
+
+        btnPickFriend.setOnClickListener {
+            val selectedCodes = selectedFriendsBySlot.values.map { it.syncCode }.toSet()
+            val existingNamesLower = memberInputs
+                .mapNotNull { it.text?.toString()?.trim()?.lowercase()?.takeIf(String::isNotEmpty) }
+                .toSet()
+
+            // Exclude friends already picked by syncCode or already typed by displayName
+            val availableFriends = cachedFriends.filter { friend ->
+                friend.syncCode !in selectedCodes &&
+                        friend.displayName.trim().lowercase() !in existingNamesLower
+            }
+
+            if (availableFriends.isEmpty()) {
+                Toast.makeText(this, "No remaining unadded friends to pick", Toast.LENGTH_SHORT).show()
+                updateFriendPickerButton()
+                return@setOnClickListener
+            }
+
+            val emptySlotIndices = memberInputs.indices.filter { idx ->
+                idx !in selectedFriendsBySlot && memberInputs[idx].text?.toString()?.trim().isNullOrEmpty()
+            }
+            if (emptySlotIndices.isEmpty()) {
+                Toast.makeText(this, "Clear a member field first to pick a friend", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+
+            val labels = availableFriends.map {
+                "${it.displayName} (${it.loginIdentifier ?: it.syncCode})"
+            }.toTypedArray()
+            val checkedItems = BooleanArray(availableFriends.size)
+
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Select Friends (up to ${emptySlotIndices.size})")
+                .setMultiChoiceItems(labels, checkedItems) { dialog, which, isChecked ->
+                    if (isChecked) {
+                        val selectedCount = checkedItems.count { it }
+                        if (selectedCount > emptySlotIndices.size) {
+                            checkedItems[which] = false
+                            (dialog as? androidx.appcompat.app.AlertDialog)
+                                ?.listView
+                                ?.setItemChecked(which, false)
+                            Toast.makeText(
+                                this,
+                                "Only ${emptySlotIndices.size} empty member slot(s) left",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+                .setPositiveButton("Add Selected") { _, _ ->
+                    val chosenFriends = availableFriends.filterIndexed { idx, _ -> checkedItems[idx] }
+                    isProgrammaticEdit = true
+                    try {
+                        chosenFriends.forEachIndexed { i, friend ->
+                            val slotIdx = emptySlotIndices.getOrNull(i) ?: return@forEachIndexed
+                            selectedFriendsBySlot[slotIdx] = friend
+                            val input = memberInputs[slotIdx]
+                            input.setText(friend.displayName.trim())
+                            input.hint = "Member ${slotIdx + 1} (Friend • Synced)"
+                            input.error = null
+                        }
+                    } finally {
+                        isProgrammaticEdit = false
+                    }
+                    highlightLiveDuplicates()
+                    updateFriendPickerButton()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
         }
 
         val alertDialog = MaterialAlertDialogBuilder(this)
@@ -313,7 +503,7 @@ class AddGroupExpenseActivity : AppCompatActivity() {
 
         alertDialog.window?.let { window ->
             val displayMetrics = resources.displayMetrics
-            val maxHeight = (displayMetrics.heightPixels * 0.8).toInt()
+            val maxHeight = (displayMetrics.heightPixels * 0.85).toInt()
             window.setLayout(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                 Math.min(maxHeight, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
@@ -331,9 +521,8 @@ class AddGroupExpenseActivity : AppCompatActivity() {
             val blankMemberPositions = mutableListOf<Int>()
 
             val members = mutableListOf<String>()
-            for (i in 0 until membersContainer.childCount) {
-                val input = membersContainer.getChildAt(i) as TextInputEditText
-                val name = input.text.toString().trim()
+            for (i in memberInputs.indices) {
+                val name = memberInputs[i].text.toString().trim()
                 if (name.isNotEmpty()) {
                     members.add(name)
                 } else {
@@ -363,8 +552,8 @@ class AddGroupExpenseActivity : AppCompatActivity() {
                     .setMessage("$positionText ${if (blankMemberPositions.size == 1) "is" else "are"} blank. Please enter ${if (blankMemberPositions.size == 1) "a name" else "names"} for all members.")
                     .setPositiveButton("OK") { _, _ ->
                         val firstBlankIndex = blankMemberPositions[0] - 1
-                        if (firstBlankIndex < membersContainer.childCount) {
-                            val inputField = membersContainer.getChildAt(firstBlankIndex) as TextInputEditText
+                        if (firstBlankIndex < memberInputs.size) {
+                            val inputField = memberInputs[firstBlankIndex]
                             inputField.requestFocus()
                             inputField.error = "Please enter a name"
                         }
@@ -378,12 +567,27 @@ class AddGroupExpenseActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
 
+            // Guard against duplicate friend Sync Codes
+            val seenFriendCodes = mutableSetOf<String>()
+            for ((slotIdx, friend) in selectedFriendsBySlot) {
+                if (!seenFriendCodes.add(friend.syncCode)) {
+                    Toast.makeText(
+                        this@AddGroupExpenseActivity,
+                        "${friend.displayName} is already added to this group",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    memberInputs.getOrNull(slotIdx)?.requestFocus()
+                    return@setOnClickListener
+                }
+            }
+
             val duplicateValidation = validateMemberNames(members)
             if (!duplicateValidation.isValid) {
                 showDuplicateNameError(duplicateValidation.duplicateName, duplicateValidation.positions, membersContainer)
                 return@setOnClickListener
             }
 
+            pendingGroupFriendShares = selectedFriendsBySlot.values.toList()
             viewModel.createGroupWithMembers(
                 groupName = groupName,
                 description = description.ifBlank { null },

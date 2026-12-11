@@ -20,6 +20,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val personalTotal: LiveData<Double?> = expenseDao.getTotalPersonalExpenses()
     val groupBalance: LiveData<Double?> = expenseDao.getTotalGroupSpending()
+    val activeLoansCount: LiveData<Int> = expenseDao.getActiveLoansCount()
+    val remainingLoansBalance: LiveData<Double?> = expenseDao.getRemainingLoansBalance()
+    val totalActiveLoansCommitment: LiveData<Double?> = expenseDao.getTotalActiveLoansCommitment()
 
     private val _hasGroups = MutableLiveData<Boolean>()
     val hasGroups: LiveData<Boolean> = _hasGroups

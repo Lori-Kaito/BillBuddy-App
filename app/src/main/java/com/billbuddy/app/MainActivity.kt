@@ -39,6 +39,8 @@ class MainActivity : AppCompatActivity() {
 
     private var syncAnimator: android.animation.ObjectAnimator? = null
     private var slowSyncJob: kotlinx.coroutines.Job? = null
+    private var latestRemainingLoans: Double = 0.0
+    private var latestTotalLoansCommitment: Double = 0.0
 
     private val requestNotifPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { _ -> }
@@ -249,6 +251,25 @@ class MainActivity : AppCompatActivity() {
         viewModel.groupBalance.observe(this) { spending ->
             binding.tvGroupBalance.text = formatCurrency(spending ?: 0.0)
         }
+
+        viewModel.activeLoansCount.observe(this) { count ->
+            binding.tvActiveLoansCount.text = (count ?: 0).toString()
+        }
+
+        viewModel.remainingLoansBalance.observe(this) { remaining ->
+            latestRemainingLoans = remaining ?: 0.0
+            updateLoanOverviewDisplay()
+        }
+
+        viewModel.totalActiveLoansCommitment.observe(this) { commitment ->
+            latestTotalLoansCommitment = commitment ?: 0.0
+            updateLoanOverviewDisplay()
+        }
+    }
+
+    private fun updateLoanOverviewDisplay() {
+        binding.tvRemainingLoans.text = formatCurrency(latestRemainingLoans)
+        binding.tvTotalLoansCommitment.text = "of ${formatCurrency(latestTotalLoansCommitment)} total"
     }
 
     private fun formatCurrency(amount: Double): String {

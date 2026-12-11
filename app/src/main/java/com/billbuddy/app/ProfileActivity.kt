@@ -201,6 +201,23 @@ class ProfileActivity : AppCompatActivity() {
             }
         }
 
+        binding.switchLoanDueDayReminder.setOnCheckedChangeListener { buttonView, isChecked ->
+            if (!buttonView.isPressed) return@setOnCheckedChangeListener
+            LoanScheduler.setDueDayReminderEnabled(this, isChecked)
+            lifecycleScope.launch {
+                LoanScheduler.rescheduleAllActiveLoans(this@ProfileActivity)
+                Toast.makeText(
+                    this@ProfileActivity,
+                    if (isChecked) "Payment-day loan reminders enabled" else "Payment-day loan reminders disabled",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        binding.btnEarlyReminderDays.setOnClickListener {
+            showEarlyReminderDialog()
+        }
+
         binding.btnOpenFriendsFromProfile.setOnClickListener {
             startActivity(Intent(this, FriendsActivity::class.java))
             finish()
@@ -227,6 +244,40 @@ class ProfileActivity : AppCompatActivity() {
         binding.btnDeleteAccount.setOnClickListener {
             showDeleteAccountDialog()
         }
+    }
+
+    private fun showEarlyReminderDialog() {
+        val dayOptions = intArrayOf(0, 1, 2, 3, 5, 7)
+        val labels = dayOptions.map { LoanScheduler.formatEarlyReminderLabel(it) }.toTypedArray()
+        val currentDays = LoanScheduler.getEarlyReminderDays(this)
+        val selectedIdx = dayOptions.indexOf(currentDays).let { if (it >= 0) it else 3 }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Early Loan Reminder")
+            .setSingleChoiceItems(labels, selectedIdx) { dialog, which ->
+                val chosenDays = dayOptions[which]
+                LoanScheduler.setEarlyReminderDays(this, chosenDays)
+                updateLoanReminderUI()
+                dialog.dismiss()
+
+                lifecycleScope.launch {
+                    LoanScheduler.rescheduleAllActiveLoans(this@ProfileActivity)
+                    Toast.makeText(
+                        this@ProfileActivity,
+                        "Early reminder set to: ${LoanScheduler.formatEarlyReminderLabel(chosenDays)}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun updateLoanReminderUI() {
+        binding.switchLoanDueDayReminder.isChecked = LoanScheduler.isDueDayReminderEnabled(this)
+        val earlyDays = LoanScheduler.getEarlyReminderDays(this)
+        binding.btnEarlyReminderDays.text =
+            "Early Reminder: ${LoanScheduler.formatEarlyReminderLabel(earlyDays)}"
     }
 
     private fun handleAvatarSelected(uri: Uri) {
@@ -295,6 +346,7 @@ class ProfileActivity : AppCompatActivity() {
     private fun refreshProfileUI() {
         val isDark = ThemeHelper.isDarkModeActive(this)
         binding.btnToggleThemeProfile.text = if (isDark) "Switch to Light Mode" else "Switch to Dark Mode"
+        updateLoanReminderUI()
 
         if (!syncPrefs.isPaired) {
             binding.cardSignedOut.visibility = View.VISIBLE

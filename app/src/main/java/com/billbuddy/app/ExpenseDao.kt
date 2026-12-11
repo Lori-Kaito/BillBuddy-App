@@ -56,6 +56,31 @@ interface ExpenseDao {
         updatedAt: Date = Date()
     )
 
+    @Query("""
+        SELECT * FROM expenses
+        WHERE isPersonal = 1 AND isLoan = 1 AND paidInstallments < totalInstallments
+        ORDER BY nextDueDate ASC, date DESC
+    """)
+    fun getActiveLoans(): LiveData<List<Expense>>
+
+    @Query("""
+        SELECT COUNT(*) FROM expenses
+        WHERE isPersonal = 1 AND isLoan = 1 AND paidInstallments < totalInstallments
+    """)
+    fun getActiveLoansCount(): LiveData<Int>
+
+    @Query("""
+        SELECT SUM((totalInstallments - paidInstallments) * amount) FROM expenses
+        WHERE isPersonal = 1 AND isLoan = 1 AND paidInstallments < totalInstallments
+    """)
+    fun getRemainingLoansBalance(): LiveData<Double?>
+
+    @Query("""
+        SELECT SUM(totalInstallments * amount) FROM expenses
+        WHERE isPersonal = 1 AND isLoan = 1 AND paidInstallments < totalInstallments
+    """)
+    fun getTotalActiveLoansCommitment(): LiveData<Double?>
+
     @Query("SELECT * FROM expenses WHERE isPersonal = 0 ORDER BY date DESC, id DESC")
     fun getAllGroupExpenses(): LiveData<List<Expense>>
 
