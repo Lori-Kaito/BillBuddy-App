@@ -36,6 +36,7 @@ object LoanScheduler {
     private const val EARLY_REQUEST_CODE_OFFSET = 500_000
     private const val EARLY_NOTIFICATION_ID_OFFSET = 500_000
 
+    const val FREQ_ONE_TIME = "ONE_TIME"
     const val FREQ_MONTHLY = "MONTHLY"
     const val FREQ_YEARLY = "YEARLY"
 
@@ -92,6 +93,10 @@ object LoanScheduler {
             set(Calendar.MILLISECOND, 0)
         }
 
+        if (frequency == FREQ_ONE_TIME) {
+            return cal.time
+        }
+
         val offset = paidInstallments.coerceAtLeast(0)
         if (frequency == FREQ_YEARLY) {
             cal.add(Calendar.YEAR, offset)
@@ -108,7 +113,7 @@ object LoanScheduler {
                 CHANNEL_NAME,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Reminds you before and on the day monthly or yearly loan payments are due"
+                description = "Reminds you before and on the day loan payments are due"
             }
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
@@ -116,7 +121,6 @@ object LoanScheduler {
     }
 
     fun scheduleLoanReminder(context: Context, expense: Expense) {
-        // Clear any previously scheduled early/due-day alarms for this loan first
         cancelLoanReminder(context, expense.id)
 
         if (!expense.isLoan || expense.id == 0L) return
@@ -231,6 +235,7 @@ object LoanScheduler {
 
         createNotificationChannel(context)
 
+        val isOneTime = expense.loanFrequency == FREQ_ONE_TIME || expense.totalInstallments == 1
         val remaining = (expense.totalInstallments - expense.paidInstallments).coerceAtLeast(0)
         val unitLabel = if (expense.loanFrequency == FREQ_YEARLY) "year(s)" else "month(s)"
         val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
@@ -259,10 +264,18 @@ object LoanScheduler {
                 SimpleDateFormat("MMM dd, yyyy", Locale.US).format(it)
             } ?: "upcoming due date"
             title = "Upcoming Loan ($whenLabel): ${expense.title}"
-            body = "${format.format(expense.amount)} due on $dueDateStr • $remaining $unitLabel left (${expense.paidInstallments}/${expense.totalInstallments} paid)"
+            body = if (isOneTime) {
+                "${format.format(expense.amount)} due on $dueDateStr • One-time loan"
+            } else {
+                "${format.format(expense.amount)} due on $dueDateStr • $remaining $unitLabel left (${expense.paidInstallments}/${expense.totalInstallments} paid)"
+            }
         } else {
             title = "Loan Payment Due Today: ${expense.title}"
-            body = "${format.format(expense.amount)} due today • $remaining $unitLabel remaining (${expense.paidInstallments}/${expense.totalInstallments} paid)"
+            body = if (isOneTime) {
+                "${format.format(expense.amount)} due today • One-time loan"
+            } else {
+                "${format.format(expense.amount)} due today • $remaining $unitLabel remaining (${expense.paidInstallments}/${expense.totalInstallments} paid)"
+            }
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)

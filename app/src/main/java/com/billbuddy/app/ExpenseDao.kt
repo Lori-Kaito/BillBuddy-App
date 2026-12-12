@@ -93,13 +93,27 @@ interface ExpenseDao {
     @Query("SELECT * FROM expenses WHERE groupId = :groupId")
     suspend fun getGroupExpensesSync(groupId: Long): List<Expense>
 
-    @Query("SELECT SUM(amount) FROM expenses WHERE isPersonal = 1")
+    @Query("""
+        SELECT SUM(
+            CASE 
+                WHEN isLoan = 1 AND totalInstallments > 0 THEN amount * totalInstallments 
+                ELSE amount 
+            END
+        ) FROM expenses WHERE isPersonal = 1
+    """)
     fun getTotalPersonalExpenses(): LiveData<Double?>
 
     @Query("SELECT SUM(amount) FROM expenses WHERE isPersonal = 0")
     fun getTotalGroupSpending(): LiveData<Double?>
 
-    @Query("SELECT SUM(amount) FROM expenses WHERE isPersonal = 1 AND date BETWEEN :startDate AND :endDate")
+    @Query("""
+        SELECT SUM(
+            CASE 
+                WHEN isLoan = 1 AND totalInstallments > 0 THEN amount * totalInstallments 
+                ELSE amount 
+            END
+        ) FROM expenses WHERE isPersonal = 1 AND date BETWEEN :startDate AND :endDate
+    """)
     fun getPersonalExpensesBetweenDates(startDate: Date, endDate: Date): LiveData<Double?>
 
     @Query("""
@@ -112,7 +126,12 @@ interface ExpenseDao {
     fun getPersonalExpensesWithDetails(): LiveData<List<ExpenseWithDetails>>
 
     @Query("""
-        SELECT SUM(amount) as total, categoryId, c.name as categoryName, c.color as categoryColor
+        SELECT SUM(
+            CASE 
+                WHEN e.isLoan = 1 AND e.totalInstallments > 0 THEN e.amount * e.totalInstallments 
+                ELSE e.amount 
+            END
+        ) as total, categoryId, c.name as categoryName, c.color as categoryColor
         FROM expenses e
         LEFT JOIN categories c ON e.categoryId = c.id
         WHERE e.isPersonal = 1 AND e.date BETWEEN :startDate AND :endDate
@@ -175,7 +194,12 @@ interface ExpenseDao {
     ): LiveData<List<ExpenseWithDetails>>
 
     @Query("""
-        SELECT SUM(amount) 
+        SELECT SUM(
+            CASE 
+                WHEN isLoan = 1 AND totalInstallments > 0 THEN amount * totalInstallments 
+                ELSE amount 
+            END
+        ) 
         FROM expenses 
         WHERE isPersonal = 1 
         AND strftime('%Y', date/1000, 'unixepoch') = :year
@@ -188,7 +212,12 @@ interface ExpenseDao {
     ): LiveData<Double?>
 
     @Query("""
-        SELECT SUM(amount) as total, categoryId, c.name as categoryName, c.color as categoryColor
+        SELECT SUM(
+            CASE 
+                WHEN e.isLoan = 1 AND e.totalInstallments > 0 THEN e.amount * e.totalInstallments 
+                ELSE e.amount 
+            END
+        ) as total, categoryId, c.name as categoryName, c.color as categoryColor
         FROM expenses e
         LEFT JOIN categories c ON e.categoryId = c.id
         WHERE e.isPersonal = 1 

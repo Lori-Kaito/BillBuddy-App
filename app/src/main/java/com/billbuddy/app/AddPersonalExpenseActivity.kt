@@ -174,34 +174,54 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
     private fun updateAmountHint() {
         binding.tilAmount.hint = when {
             !binding.switchIsLoan.isChecked -> "Amount"
+            selectedLoanFrequency == LoanScheduler.FREQ_ONE_TIME -> "Amount"
             selectedLoanFrequency == LoanScheduler.FREQ_YEARLY -> "Amount Per Year"
             else -> "Amount Per Month"
         }
     }
 
+    private fun updateDateHint() {
+        binding.tilDate.hint = when {
+            !binding.switchIsLoan.isChecked -> "Date"
+            selectedLoanFrequency == LoanScheduler.FREQ_ONE_TIME -> "Payment Due Date"
+            else -> "Start / First Due Date"
+        }
+    }
+
     private fun setupLoanControls() {
-        val frequencyOptions = listOf("Monthly", "Yearly / Annual")
+        val frequencyOptions = listOf("One-Time", "Monthly", "Yearly / Annual")
         val freqAdapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, frequencyOptions)
         binding.actvLoanFrequency.setAdapter(freqAdapter)
-        binding.actvLoanFrequency.setText(frequencyOptions[0], false)
+        binding.actvLoanFrequency.setText(frequencyOptions[1], false)
         updateAmountHint()
+        updateDateHint()
 
         binding.actvLoanFrequency.setOnItemClickListener { _, _, position, _ ->
-            selectedLoanFrequency = if (position == 1) {
-                binding.tilTotalInstallments.hint = "Total Years"
-                LoanScheduler.FREQ_YEARLY
-            } else {
-                binding.tilTotalInstallments.hint = "Total Months"
-                LoanScheduler.FREQ_MONTHLY
+            when (position) {
+                0 -> {
+                    selectedLoanFrequency = LoanScheduler.FREQ_ONE_TIME
+                    binding.llInstallmentCountsRow.visibility = View.GONE
+                }
+                2 -> {
+                    selectedLoanFrequency = LoanScheduler.FREQ_YEARLY
+                    binding.llInstallmentCountsRow.visibility = View.VISIBLE
+                    binding.tilTotalInstallments.hint = "Total Years"
+                }
+                else -> {
+                    selectedLoanFrequency = LoanScheduler.FREQ_MONTHLY
+                    binding.llInstallmentCountsRow.visibility = View.VISIBLE
+                    binding.tilTotalInstallments.hint = "Total Months"
+                }
             }
             updateAmountHint()
+            updateDateHint()
             updateLoanPreview()
         }
 
         binding.switchIsLoan.setOnCheckedChangeListener { _, isChecked ->
             binding.llLoanDetails.visibility = if (isChecked) View.VISIBLE else View.GONE
-            binding.tilDate.hint = if (isChecked) "Start / First Due Date" else "Date"
             updateAmountHint()
+            updateDateHint()
             if (isChecked) {
                 requestNotificationPermissionIfNeeded()
                 updateLoanPreview()
@@ -237,9 +257,19 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
     }
 
     private fun updateLoanPreview() {
+        val unitAmount = binding.etAmount.text.toString().toDoubleOrNull() ?: 0.0
+        val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+
+        if (selectedLoanFrequency == LoanScheduler.FREQ_ONE_TIME) {
+            val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+            val amountText = if (unitAmount > 0) " (${format.format(unitAmount)})" else ""
+            binding.tvLoanRemainingSummary.text =
+                "One-time loan • Status: Unpaid$amountText • Due: ${dateFormat.format(selectedDate.time)}"
+            return
+        }
+
         val total = binding.etTotalInstallments.text.toString().toIntOrNull() ?: 0
         val paid = (binding.etPaidInstallments.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
-        val unitAmount = binding.etAmount.text.toString().toDoubleOrNull() ?: 0.0
         val promptUnit = if (selectedLoanFrequency == LoanScheduler.FREQ_YEARLY) "years" else "months"
 
         if (total <= 0) {
@@ -261,7 +291,6 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
             totalInstallments = total
         )
 
-        val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
         val totalLoanPrefix = if (unitAmount > 0) "Total Loan: ${format.format(total * unitAmount)} • " else ""
         val remainingBalanceText = if (unitAmount > 0) " (${format.format(remaining * unitAmount)})" else ""
 
@@ -473,19 +502,24 @@ class AddPersonalExpenseActivity : AppCompatActivity() {
         var nextDueDate: Date? = null
 
         if (isLoan) {
-            totalInstallments = binding.etTotalInstallments.text.toString().toIntOrNull() ?: 0
-            paidInstallments = binding.etPaidInstallments.text.toString().toIntOrNull() ?: 0
+            if (selectedLoanFrequency == LoanScheduler.FREQ_ONE_TIME) {
+                totalInstallments = 1
+                paidInstallments = 0
+            } else {
+                totalInstallments = binding.etTotalInstallments.text.toString().toIntOrNull() ?: 0
+                paidInstallments = binding.etPaidInstallments.text.toString().toIntOrNull() ?: 0
 
-            if (totalInstallments <= 0) {
-                binding.etTotalInstallments.error = "Enter total payments (at least 1)"
-                binding.etTotalInstallments.requestFocus()
-                return
-            }
+                if (totalInstallments <= 0) {
+                    binding.etTotalInstallments.error = "Enter total payments (at least 1)"
+                    binding.etTotalInstallments.requestFocus()
+                    return
+                }
 
-            if (paidInstallments < 0 || paidInstallments > totalInstallments) {
-                binding.etPaidInstallments.error = "Must be between 0 and $totalInstallments"
-                binding.etPaidInstallments.requestFocus()
-                return
+                if (paidInstallments < 0 || paidInstallments > totalInstallments) {
+                    binding.etPaidInstallments.error = "Must be between 0 and $totalInstallments"
+                    binding.etPaidInstallments.requestFocus()
+                    return
+                }
             }
 
             nextDueDate = LoanScheduler.calculateNextDueDate(

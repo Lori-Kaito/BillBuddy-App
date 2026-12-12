@@ -485,24 +485,28 @@ class SpendingSummaryViewModel(application: Application) : AndroidViewModel(appl
         addSource(_selectedYear) { update() }
     }
 
+    private fun ExpenseWithDetails.effectiveAmount(): Double {
+        return if (isLoan && totalInstallments > 0) amount * totalInstallments else amount
+    }
+
     val personalExpenses: LiveData<List<ExpenseWithDetails>> = filterTrigger.switchMap { (period, year) ->
         val (startDate, endDate) = getDateRange(period, year)
         expenseDao.getPersonalExpensesWithDetailsByYearAndPeriod(year, startDate, endDate)
     }
 
     val totalExpense: LiveData<Double> = personalExpenses.map { expenses ->
-        expenses.sumOf { it.amount }
+        expenses.sumOf { it.effectiveAmount() }
     }
 
     val categoryBreakdown: LiveData<List<CategoryBreakdownItem>> = personalExpenses.map { expenses ->
-        val grandTotal = expenses.sumOf { it.amount }
+        val grandTotal = expenses.sumOf { it.effectiveAmount() }
         if (grandTotal <= 0.0) {
             emptyList()
         } else {
             expenses
                 .groupBy { it.categoryName.ifBlank { "Others" } }
                 .map { (categoryName, items) ->
-                    val catTotal = items.sumOf { it.amount }
+                    val catTotal = items.sumOf { it.effectiveAmount() }
                     val pct = ((catTotal / grandTotal) * 100).toInt().coerceIn(1, 100)
                     CategoryBreakdownItem(
                         categoryName = categoryName,
@@ -656,7 +660,9 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
                     color = category.color,
                     isDefault = category.isDefault,
                     expenseCount = expenses.size,
-                    totalAmount = expenses.sumOf { it.amount }
+                    totalAmount = expenses.sumOf {
+                        if (it.isLoan && it.totalInstallments > 0) it.amount * it.totalInstallments else it.amount
+                    }
                 )
             }
             _categoriesWithStats.postValue(categoriesWithStats)

@@ -58,6 +58,10 @@ class PersonalHistoryActivity : AppCompatActivity() {
     private var currentFilter = HistoryFilter.ALL
     private var currentQuery = ""
 
+    private fun ExpenseWithDetails.isOneTimeLoan(): Boolean {
+        return isLoan && (loanFrequency == LoanScheduler.FREQ_ONE_TIME || totalInstallments == 1)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityPersonalHistoryBinding.inflate(layoutInflater)
@@ -163,12 +167,13 @@ class PersonalHistoryActivity : AppCompatActivity() {
             val isCompletedLoan = expense.isLoan &&
                     expense.totalInstallments > 0 &&
                     expense.paidInstallments >= expense.totalInstallments
+            val isOneTimeItem = !expense.isLoan || expense.isOneTimeLoan()
 
             val matchesFilter = when (currentFilter) {
                 HistoryFilter.ALL -> true
                 HistoryFilter.ACTIVE_LOANS -> expense.isLoan && !isCompletedLoan
                 HistoryFilter.COMPLETED -> isCompletedLoan
-                HistoryFilter.ONE_TIME -> !expense.isLoan
+                HistoryFilter.ONE_TIME -> isOneTimeItem
             }
 
             val matchesQuery = queryLower.isEmpty() ||
@@ -195,6 +200,21 @@ class PersonalHistoryActivity : AppCompatActivity() {
     }
 
     private fun confirmMarkInstallmentPaid(expense: ExpenseWithDetails) {
+        val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+
+        if (expense.isOneTimeLoan()) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Mark Loan as Paid")
+                .setMessage("Mark '${expense.title}' (${format.format(expense.amount)}) as paid?")
+                .setPositiveButton("Mark Paid") { _, _ ->
+                    viewModel.markNextInstallmentPaid(expense)
+                    Toast.makeText(this, "Marked as paid!", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+
         val nextNumber = expense.paidInstallments + 1
         val remainingAfter = (expense.totalInstallments - nextNumber).coerceAtLeast(0)
         val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) {
@@ -202,7 +222,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
         } else {
             if (remainingAfter == 1) "mo" else "mos."
         }
-        val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
         val remainingBalance = format.format(remainingAfter * expense.amount)
 
         MaterialAlertDialogBuilder(this)
@@ -281,10 +300,10 @@ class PersonalHistoryActivity : AppCompatActivity() {
         container.addView(tilTitle)
 
         val tilAmount = TextInputLayout(context).apply {
-            hint = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) {
-                "Amount Per Year (₱)"
-            } else {
-                "Amount Per Month (₱)"
+            hint = when {
+                expense.isOneTimeLoan() -> "Amount (₱)"
+                expense.loanFrequency == LoanScheduler.FREQ_YEARLY -> "Amount Per Year (₱)"
+                else -> "Amount Per Month (₱)"
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -305,19 +324,30 @@ class PersonalHistoryActivity : AppCompatActivity() {
         }
         container.addView(tvFreqLabel)
 
+        val rbOneTime = RadioButton(context).apply {
+            id = View.generateViewId()
+            text = "One-Time"
+        }
         val rbMonthly = RadioButton(context).apply {
             id = View.generateViewId()
             text = "Monthly"
         }
         val rbYearly = RadioButton(context).apply {
             id = View.generateViewId()
-            text = "Yearly / Annual"
+            text = "Yearly"
         }
         val rgFrequency = RadioGroup(context).apply {
             orientation = RadioGroup.HORIZONTAL
+            addView(rbOneTime)
             addView(rbMonthly)
             addView(rbYearly)
-            check(if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) rbYearly.id else rbMonthly.id)
+            check(
+                when {
+                    expense.isOneTimeLoan() -> rbOneTime.id
+                    expense.loanFrequency == LoanScheduler.FREQ_YEARLY -> rbYearly.id
+                    else -> rbMonthly.id
+                }
+            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -390,7 +420,7 @@ class PersonalHistoryActivity : AppCompatActivity() {
             ).apply { bottomMargin = (12 * density).toInt() }
         }
         val etTotalCount = TextInputEditText(context).apply {
-            setText(expense.totalInstallments.toString())
+            setText((if (expense.totalInstallments > 0) expense.totalInstallments else 1).toString())
             inputType = InputType.TYPE_CLASS_NUMBER
         }
         tilTotal.addView(etTotalCount)
@@ -404,20 +434,42 @@ class PersonalHistoryActivity : AppCompatActivity() {
         container.addView(tvPreview)
 
         fun refreshPreview() {
-            val total = (etTotalCount.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
-            val paid = (etPaidCount.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
+            val freq = when (rgFrequency.checkedRadioButtonId) {
+                rbOneTime.id -> LoanScheduler.FREQ_ONE_TIME
+                rbYearly.id -> LoanScheduler.FREQ_YEARLY
+                else -> LoanScheduler.FREQ_MONTHLY
+            }
             val amt = etAmount.text.toString().toDoubleOrNull() ?: 0.0
-            val freq = if (rgFrequency.checkedRadioButtonId == rbYearly.id) {
-                LoanScheduler.FREQ_YEARLY
-            } else {
-                LoanScheduler.FREQ_MONTHLY
+            val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+
+            if (freq == LoanScheduler.FREQ_ONE_TIME) {
+                tilAmount.hint = "Amount (₱)"
+                tvPaidLabel.text = "Status (0 = Unpaid, 1 = Paid)"
+                tilTotal.visibility = View.GONE
+                val paidVal = (etPaidCount.text.toString().toIntOrNull() ?: 0).coerceIn(0, 1)
+                if (etPaidCount.text.toString().toIntOrNull() != paidVal) {
+                    etPaidCount.setText(paidVal.toString())
+                }
+                val dueDate = expense.nextDueDate ?: expense.date
+                val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+                tvPreview.text = if (paidVal >= 1) {
+                    "✓ Paid • One-Time Loan: ${format.format(amt)}"
+                } else {
+                    "Unpaid • One-Time Loan: ${format.format(amt)}\nDue: ${dateFormat.format(dueDate)}"
+                }
+                return
             }
 
+            tilTotal.visibility = View.VISIBLE
+            tvPaidLabel.text = "Payments Made (Paid)"
             tilAmount.hint = if (freq == LoanScheduler.FREQ_YEARLY) {
                 "Amount Per Year (₱)"
             } else {
                 "Amount Per Month (₱)"
             }
+
+            val total = (etTotalCount.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
+            val paid = (etPaidCount.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
 
             if (total <= 0) {
                 tvPreview.text = "Enter at least 1 total payment"
@@ -436,7 +488,6 @@ class PersonalHistoryActivity : AppCompatActivity() {
             } else {
                 if (total == 1) "mo" else "mos."
             }
-            val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
             val nextDue = LoanScheduler.calculateNextDueDate(expense.date, freq, clampedPaid, total)
 
             if (nextDue != null) {
@@ -459,7 +510,11 @@ class PersonalHistoryActivity : AppCompatActivity() {
 
         btnPlusPaid.setOnClickListener {
             val current = etPaidCount.text.toString().toIntOrNull() ?: 0
-            val maxTotal = etTotalCount.text.toString().toIntOrNull() ?: Int.MAX_VALUE
+            val maxTotal = if (rgFrequency.checkedRadioButtonId == rbOneTime.id) {
+                1
+            } else {
+                etTotalCount.text.toString().toIntOrNull() ?: Int.MAX_VALUE
+            }
             if (current < maxTotal) {
                 etPaidCount.setText((current + 1).toString())
             }
@@ -490,12 +545,20 @@ class PersonalHistoryActivity : AppCompatActivity() {
         dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val newTitle = etTitle.text.toString().trim()
             val newAmount = etAmount.text.toString().toDoubleOrNull()
-            val newTotal = etTotalCount.text.toString().toIntOrNull() ?: 0
-            val newPaid = etPaidCount.text.toString().toIntOrNull() ?: -1
-            val newFreq = if (rgFrequency.checkedRadioButtonId == rbYearly.id) {
-                LoanScheduler.FREQ_YEARLY
+            val newFreq = when (rgFrequency.checkedRadioButtonId) {
+                rbOneTime.id -> LoanScheduler.FREQ_ONE_TIME
+                rbYearly.id -> LoanScheduler.FREQ_YEARLY
+                else -> LoanScheduler.FREQ_MONTHLY
+            }
+            val newTotal = if (newFreq == LoanScheduler.FREQ_ONE_TIME) {
+                1
             } else {
-                LoanScheduler.FREQ_MONTHLY
+                etTotalCount.text.toString().toIntOrNull() ?: 0
+            }
+            val newPaid = if (newFreq == LoanScheduler.FREQ_ONE_TIME) {
+                (etPaidCount.text.toString().toIntOrNull() ?: 0).coerceIn(0, 1)
+            } else {
+                etPaidCount.text.toString().toIntOrNull() ?: -1
             }
 
             when {
@@ -546,11 +609,14 @@ class PersonalHistoryActivity : AppCompatActivity() {
         titleValue.setPadding(0, 8, 0, 16)
         layout.addView(titleValue)
 
+        val oneTimeLoan = expense.isOneTimeLoan()
+
         val amountLabel = TextView(context)
-        amountLabel.text = if (expense.isLoan) {
-            if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Amount Per Year" else "Amount Per Month"
-        } else {
-            "Amount"
+        amountLabel.text = when {
+            oneTimeLoan -> "Amount"
+            expense.isLoan && expense.loanFrequency == LoanScheduler.FREQ_YEARLY -> "Amount Per Year"
+            expense.isLoan -> "Amount Per Month"
+            else -> "Amount"
         }
         amountLabel.textSize = 14f
         amountLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
@@ -558,7 +624,7 @@ class PersonalHistoryActivity : AppCompatActivity() {
 
         val amountValue = TextView(context)
         val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
-        val freqSuffix = if (expense.isLoan && expense.totalInstallments > 0) {
+        val freqSuffix = if (expense.isLoan && !oneTimeLoan && expense.totalInstallments > 0) {
             if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "/yr" else "/mo"
         } else {
             ""
@@ -570,7 +636,26 @@ class PersonalHistoryActivity : AppCompatActivity() {
         amountValue.setPadding(0, 8, 0, 16)
         layout.addView(amountValue)
 
-        if (expense.isLoan && expense.totalInstallments > 0) {
+        if (oneTimeLoan) {
+            val isCompleted = expense.paidInstallments >= expense.totalInstallments
+            val dateFormat = SimpleDateFormat("MMMM dd, yyyy", Locale.US)
+
+            val loanLabel = TextView(context)
+            loanLabel.text = "Loan Status (One-Time)"
+            loanLabel.textSize = 14f
+            loanLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
+            layout.addView(loanLabel)
+
+            val loanValue = TextView(context)
+            loanValue.text = if (isCompleted) {
+                "Status: ✓ Paid"
+            } else {
+                "Status: Unpaid\nDue Date: ${dateFormat.format(expense.nextDueDate ?: expense.date)}"
+            }
+            loanValue.textSize = 15f
+            loanValue.setPadding(0, 8, 0, 16)
+            layout.addView(loanValue)
+        } else if (expense.isLoan && expense.totalInstallments > 0) {
             val remaining = (expense.totalInstallments - expense.paidInstallments).coerceAtLeast(0)
             val freqLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Yearly / Annual" else "Monthly"
             val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) {
@@ -612,7 +697,11 @@ class PersonalHistoryActivity : AppCompatActivity() {
         layout.addView(categoryValue)
 
         val dateLabel = TextView(context)
-        dateLabel.text = if (expense.isLoan) "Start Date" else "Date"
+        dateLabel.text = when {
+            oneTimeLoan -> "Date Logged"
+            expense.isLoan -> "Start Date"
+            else -> "Date"
+        }
         dateLabel.textSize = 14f
         dateLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
         layout.addView(dateLabel)
@@ -809,14 +898,19 @@ class PersonalExpenseAdapter(
             }
         }
 
+        private fun ExpenseWithDetails.isOneTimeLoan(): Boolean {
+            return isLoan && (loanFrequency == LoanScheduler.FREQ_ONE_TIME || totalInstallments == 1)
+        }
+
         fun bind(expense: ExpenseWithDetails) {
             val context = binding.root.context
             val density = context.resources.displayMetrics.density
             binding.tvExpenseTitle.text = expense.title
 
+            val oneTimeLoan = expense.isOneTimeLoan()
             val hasLoanSchedule = expense.isLoan && expense.totalInstallments > 0
             val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
-            val freqSuffix = if (hasLoanSchedule) {
+            val freqSuffix = if (hasLoanSchedule && !oneTimeLoan) {
                 if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "/yr" else "/mo"
             } else {
                 ""
@@ -855,8 +949,33 @@ class PersonalExpenseAdapter(
                 binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
             }
 
-            if (hasLoanSchedule) {
+            if (oneTimeLoan) {
                 binding.llLoanTracker.visibility = View.VISIBLE
+                binding.progressLoan.visibility = View.GONE
+                binding.tvLoanTotal.visibility = View.GONE
+                binding.tvLoanRemaining.visibility = View.GONE
+
+                if (isCompletedLoan) {
+                    binding.tvLoanStatus.text = "One-Time Loan • Settled"
+                    binding.tvLoanNextDue.text = "✓ Paid"
+                    binding.tvLoanNextDue.setTextColor(ContextCompat.getColor(context, R.color.card_completed_amount))
+                    binding.btnMarkLoanPaid.visibility = View.GONE
+                } else {
+                    binding.tvLoanStatus.text = "One-Time Loan • Unpaid"
+                    val dueText = expense.nextDueDate?.let { "Due: ${dateFormat.format(it)}" } ?: "Unpaid"
+                    binding.tvLoanNextDue.text = dueText
+                    binding.tvLoanNextDue.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
+                    binding.btnMarkLoanPaid.visibility = View.VISIBLE
+                    binding.btnMarkLoanPaid.text = "Mark as Paid"
+                    binding.btnMarkLoanPaid.setOnClickListener {
+                        onMarkPaidClick(expense)
+                    }
+                }
+            } else if (hasLoanSchedule) {
+                binding.llLoanTracker.visibility = View.VISIBLE
+                binding.progressLoan.visibility = View.VISIBLE
+                binding.tvLoanTotal.visibility = View.VISIBLE
+                binding.tvLoanRemaining.visibility = View.VISIBLE
 
                 val remaining = (expense.totalInstallments - expense.paidInstallments).coerceAtLeast(0)
                 val freqLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Yearly" else "Monthly"
@@ -886,6 +1005,7 @@ class PersonalExpenseAdapter(
                     binding.tvLoanNextDue.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
                     binding.tvLoanRemaining.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
                     binding.btnMarkLoanPaid.visibility = View.VISIBLE
+                    binding.btnMarkLoanPaid.text = "Mark 1 Payment Paid"
                     binding.btnMarkLoanPaid.setOnClickListener {
                         onMarkPaidClick(expense)
                     }

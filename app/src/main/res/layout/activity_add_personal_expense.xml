@@ -156,7 +156,7 @@
                         android:id="@+id/switchIsLoan"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Track as Recurring Loan / Installment"
+                        android:text="Track as Loan / Pay-Later (Due Date &amp; Paid Status)"
                         android:textSize="15sp"
                         android:textStyle="bold" />
 
@@ -185,6 +185,7 @@
                         </com.google.android.material.textfield.TextInputLayout>
 
                         <LinearLayout
+                            android:id="@+id/llInstallmentCountsRow"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginBottom="8dp"
