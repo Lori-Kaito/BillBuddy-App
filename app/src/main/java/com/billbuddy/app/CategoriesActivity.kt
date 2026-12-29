@@ -1,9 +1,12 @@
 package com.billbuddy.app
 
+import android.app.DatePickerDialog
+import android.content.DialogInterface
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -48,6 +51,11 @@ class CategoriesActivity : AppCompatActivity() {
 
     private var isShowingExpenses = false
     private var currentCategoryName = ""
+    private var allCategories: List<Category> = emptyList()
+
+    private fun ExpenseWithDetails.isOneTimeLoan(): Boolean {
+        return isLoan && (loanFrequency == LoanScheduler.FREQ_ONE_TIME || totalInstallments == 1)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,6 +105,10 @@ class CategoriesActivity : AppCompatActivity() {
     }
 
     private fun observeData() {
+        viewModel.categories.observe(this) { categories ->
+            allCategories = categories ?: emptyList()
+        }
+
         try {
             viewModel.categoriesWithStats.observe(this) { categoriesWithStats ->
                 if (categoriesWithStats != null) {
@@ -188,6 +200,21 @@ class CategoriesActivity : AppCompatActivity() {
     }
 
     private fun confirmMarkInstallmentPaid(expense: ExpenseWithDetails) {
+        val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+
+        if (expense.isOneTimeLoan()) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Mark Loan as Paid")
+                .setMessage("Mark '${expense.title}' (${format.format(expense.amount)}) as paid?")
+                .setPositiveButton("Mark Paid") { _, _ ->
+                    viewModel.markNextInstallmentPaid(expense)
+                    Toast.makeText(this, "Marked as paid!", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+
         val nextNumber = expense.paidInstallments + 1
         val remainingAfter = (expense.totalInstallments - nextNumber).coerceAtLeast(0)
         val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) {
@@ -195,7 +222,6 @@ class CategoriesActivity : AppCompatActivity() {
         } else {
             if (remainingAfter == 1) "mo" else "mos."
         }
-        val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
         val remainingBalance = format.format(remainingAfter * expense.amount)
 
         MaterialAlertDialogBuilder(this)
@@ -216,10 +242,68 @@ class CategoriesActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun showCategoryPicker(
+        currentCategoryId: Long,
+        onSelected: (categoryId: Long, categoryName: String) -> Unit
+    ) {
+        if (allCategories.isEmpty()) {
+            Toast.makeText(this, "No categories available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val names = allCategories.map { it.name }.toTypedArray()
+        val checkedIndex = allCategories.indexOfFirst { it.id == currentCategoryId }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Select Category")
+            .setSingleChoiceItems(names, checkedIndex) { dialog, which ->
+                val picked = allCategories[which]
+                onSelected(picked.id, picked.name)
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showDatePicker(currentDate: Date, onPicked: (Date) -> Unit) {
+        val cal = Calendar.getInstance().apply { time = currentDate }
+        DatePickerDialog(
+            this,
+            { _, year, month, dayOfMonth ->
+                cal.set(Calendar.YEAR, year)
+                cal.set(Calendar.MONTH, month)
+                cal.set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                // Avoid UTC+8 local midnight shifting to the previous year in SQLite unixepoch queries
+                if (cal.get(Calendar.HOUR_OF_DAY) < 8) {
+                    cal.set(Calendar.HOUR_OF_DAY, 12)
+                    cal.set(Calendar.MINUTE, 0)
+                    cal.set(Calendar.SECOND, 0)
+                    cal.set(Calendar.MILLISECOND, 0)
+                }
+                onPicked(cal.time)
+            },
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH),
+            cal.get(Calendar.DAY_OF_MONTH)
+        ).show()
+    }
+
+    private fun makePickerField(text: String): TextInputEditText {
+        return TextInputEditText(this).apply {
+            setText(text)
+            isFocusable = false
+            isFocusableInTouchMode = false
+            isClickable = true
+            isCursorVisible = false
+            isLongClickable = false
+            inputType = InputType.TYPE_NULL
+        }
+    }
+
     private fun showExpenseDetails(expense: ExpenseWithDetails) {
         val dialogView = createExpenseDetailsView(expense)
+        val neutralLabel = if (expense.isLoan) "Edit Loan" else "Edit"
 
-        val builder = MaterialAlertDialogBuilder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("Expense Details")
             .setView(dialogView)
             .setPositiveButton("Close") { dialog, _ ->
@@ -229,15 +313,16 @@ class CategoriesActivity : AppCompatActivity() {
                 dialog.dismiss()
                 showDeleteConfirmation(expense)
             }
-
-        if (expense.isLoan) {
-            builder.setNeutralButton("Edit Loan") { dialog, _ ->
+            .setNeutralButton(neutralLabel) { dialog, _ ->
                 dialog.dismiss()
-                showEditLoanDialog(expense)
+                if (expense.isLoan) {
+                    showEditLoanDialog(expense)
+                } else {
+                    showEditExpenseDialog(expense)
+                }
             }
-        }
-
-        builder.create().show()
+            .create()
+            .show()
     }
 
     private fun createExpenseDetailsView(expense: ExpenseWithDetails): View {
@@ -255,15 +340,18 @@ class CategoriesActivity : AppCompatActivity() {
         val titleValue = TextView(context)
         titleValue.text = expense.title
         titleValue.textSize = 18f
-        titleValue.setTypeface(null, android.graphics.Typeface.BOLD)
+        titleValue.setTypeface(null, Typeface.BOLD)
         titleValue.setPadding(0, 8, 0, 16)
         layout.addView(titleValue)
 
+        val oneTimeLoan = expense.isOneTimeLoan()
+
         val amountLabel = TextView(context)
-        amountLabel.text = if (expense.isLoan) {
-            if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Amount Per Year" else "Amount Per Month"
-        } else {
-            "Amount"
+        amountLabel.text = when {
+            oneTimeLoan -> "Amount"
+            expense.isLoan && expense.loanFrequency == LoanScheduler.FREQ_YEARLY -> "Amount Per Year"
+            expense.isLoan -> "Amount Per Month"
+            else -> "Amount"
         }
         amountLabel.textSize = 14f
         amountLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
@@ -271,7 +359,7 @@ class CategoriesActivity : AppCompatActivity() {
 
         val amountValue = TextView(context)
         val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
-        val freqSuffix = if (expense.isLoan && expense.totalInstallments > 0) {
+        val freqSuffix = if (expense.isLoan && !oneTimeLoan && expense.totalInstallments > 0) {
             if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "/yr" else "/mo"
         } else {
             ""
@@ -279,11 +367,30 @@ class CategoriesActivity : AppCompatActivity() {
         amountValue.text = "${format.format(expense.amount)}$freqSuffix"
         amountValue.textSize = 20f
         amountValue.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
-        amountValue.setTypeface(null, android.graphics.Typeface.BOLD)
+        amountValue.setTypeface(null, Typeface.BOLD)
         amountValue.setPadding(0, 8, 0, 16)
         layout.addView(amountValue)
 
-        if (expense.isLoan && expense.totalInstallments > 0) {
+        if (oneTimeLoan) {
+            val isCompleted = expense.paidInstallments >= expense.totalInstallments
+            val dateFormat = SimpleDateFormat("MMMM dd, yyyy", Locale.US)
+
+            val loanLabel = TextView(context)
+            loanLabel.text = "Loan Status (One-Time)"
+            loanLabel.textSize = 14f
+            loanLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
+            layout.addView(loanLabel)
+
+            val loanValue = TextView(context)
+            loanValue.text = if (isCompleted) {
+                "Status: ✓ Paid"
+            } else {
+                "Status: Unpaid\nDue Date: ${dateFormat.format(expense.nextDueDate ?: expense.date)}"
+            }
+            loanValue.textSize = 15f
+            loanValue.setPadding(0, 8, 0, 16)
+            layout.addView(loanValue)
+        } else if (expense.isLoan && expense.totalInstallments > 0) {
             val remaining = (expense.totalInstallments - expense.paidInstallments).coerceAtLeast(0)
             val freqLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Yearly / Annual" else "Monthly"
             val unitLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) {
@@ -325,7 +432,11 @@ class CategoriesActivity : AppCompatActivity() {
         layout.addView(categoryValue)
 
         val dateLabel = TextView(context)
-        dateLabel.text = if (expense.isLoan) "Start Date" else "Date"
+        dateLabel.text = when {
+            oneTimeLoan -> "Date Logged"
+            expense.isLoan -> "Start Date"
+            else -> "Date"
+        }
         dateLabel.textSize = 14f
         dateLabel.setTextColor(ContextCompat.getColor(context, android.R.color.darker_gray))
         layout.addView(dateLabel)
@@ -448,10 +559,156 @@ class CategoriesActivity : AppCompatActivity() {
         }
     }
 
+    private fun showEditExpenseDialog(expense: ExpenseWithDetails) {
+        val context = this
+        val density = resources.displayMetrics.density
+        val pad = (16 * density).toInt()
+        val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+
+        var selectedCategoryId = expense.categoryId
+        var selectedCategoryName = allCategories.firstOrNull { it.id == expense.categoryId }?.name
+            ?: expense.categoryName.ifBlank { "Others" }
+        var selectedDate = expense.date
+
+        val scrollView = ScrollView(context)
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (8 * density).toInt(), pad, (8 * density).toInt())
+        }
+        scrollView.addView(container)
+
+        val tilTitle = TextInputLayout(context).apply {
+            hint = "Expense Title"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etTitle = TextInputEditText(context).apply {
+            setText(expense.title)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        tilTitle.addView(etTitle)
+        container.addView(tilTitle)
+
+        val tilAmount = TextInputLayout(context).apply {
+            hint = "Amount (₱)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etAmount = TextInputEditText(context).apply {
+            setText(String.format(Locale.US, "%.2f", expense.amount))
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        tilAmount.addView(etAmount)
+        container.addView(tilAmount)
+
+        val tilCategory = TextInputLayout(context).apply {
+            hint = "Category (Tap to change)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etCategory = makePickerField(selectedCategoryName)
+        etCategory.setOnClickListener {
+            showCategoryPicker(selectedCategoryId) { id, name ->
+                selectedCategoryId = id
+                selectedCategoryName = name
+                etCategory.setText(name)
+            }
+        }
+        tilCategory.addView(etCategory)
+        container.addView(tilCategory)
+
+        val tilDate = TextInputLayout(context).apply {
+            hint = "Date (Tap to change)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etDate = makePickerField(dateFormat.format(selectedDate))
+        etDate.setOnClickListener {
+            showDatePicker(selectedDate) { picked ->
+                selectedDate = picked
+                etDate.setText(dateFormat.format(picked))
+            }
+        }
+        tilDate.addView(etDate)
+        container.addView(tilDate)
+
+        val tilNotes = TextInputLayout(context).apply {
+            hint = "Notes (Optional)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val etNotes = TextInputEditText(context).apply {
+            setText(expense.notes.orEmpty())
+            inputType = InputType.TYPE_CLASS_TEXT or
+                    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 2
+            maxLines = 4
+            gravity = Gravity.TOP or Gravity.START
+        }
+        tilNotes.addView(etNotes)
+        container.addView(tilNotes)
+
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle("Edit Expense")
+            .setView(scrollView)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+
+        dialog.show()
+
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            etTitle.error = null
+            etAmount.error = null
+
+            val newTitle = etTitle.text.toString().trim()
+            val newAmount = etAmount.text.toString().toDoubleOrNull()
+            val newNotes = etNotes.text?.toString()?.trim()
+
+            when {
+                newTitle.isEmpty() -> {
+                    etTitle.error = "Title is required"
+                }
+                newAmount == null || newAmount <= 0.0 -> {
+                    etAmount.error = "Enter a valid amount"
+                }
+                else -> {
+                    viewModel.updatePersonalExpense(
+                        expense = expense,
+                        newTitle = newTitle,
+                        newAmount = newAmount,
+                        newCategoryId = selectedCategoryId,
+                        newDate = selectedDate,
+                        newNotes = newNotes
+                    )
+                    Toast.makeText(context, "Expense updated", Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                }
+            }
+        }
+    }
+
     private fun showEditLoanDialog(expense: ExpenseWithDetails) {
         val context = this
         val density = resources.displayMetrics.density
         val pad = (16 * density).toInt()
+        val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+
+        var selectedCategoryId = expense.categoryId
+        var selectedCategoryName = allCategories.firstOrNull { it.id == expense.categoryId }?.name
+            ?: expense.categoryName.ifBlank { "Others" }
+        var selectedDate = expense.date
 
         val scrollView = ScrollView(context)
         val container = LinearLayout(context).apply {
@@ -469,16 +726,16 @@ class CategoriesActivity : AppCompatActivity() {
         }
         val etTitle = TextInputEditText(context).apply {
             setText(expense.title)
-            inputType = InputType.TYPE_CLASS_TEXT
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         }
         tilTitle.addView(etTitle)
         container.addView(tilTitle)
 
         val tilAmount = TextInputLayout(context).apply {
-            hint = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) {
-                "Amount Per Year (₱)"
-            } else {
-                "Amount Per Month (₱)"
+            hint = when {
+                expense.isOneTimeLoan() -> "Amount (₱)"
+                expense.loanFrequency == LoanScheduler.FREQ_YEARLY -> "Amount Per Year (₱)"
+                else -> "Amount Per Month (₱)"
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -492,6 +749,35 @@ class CategoriesActivity : AppCompatActivity() {
         tilAmount.addView(etAmount)
         container.addView(tilAmount)
 
+        val tilCategory = TextInputLayout(context).apply {
+            hint = "Category (Tap to change)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etCategory = makePickerField(selectedCategoryName)
+        etCategory.setOnClickListener {
+            showCategoryPicker(selectedCategoryId) { id, name ->
+                selectedCategoryId = id
+                selectedCategoryName = name
+                etCategory.setText(name)
+            }
+        }
+        tilCategory.addView(etCategory)
+        container.addView(tilCategory)
+
+        val tilDate = TextInputLayout(context).apply {
+            hint = if (expense.isOneTimeLoan()) "Due Date (Tap to change)" else "Start Date (Tap to change)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etDate = makePickerField(dateFormat.format(selectedDate))
+        tilDate.addView(etDate)
+        container.addView(tilDate)
+
         val tvFreqLabel = TextView(context).apply {
             text = "Payment Frequency"
             textSize = 13f
@@ -499,19 +785,30 @@ class CategoriesActivity : AppCompatActivity() {
         }
         container.addView(tvFreqLabel)
 
+        val rbOneTime = RadioButton(context).apply {
+            id = View.generateViewId()
+            text = "One-Time"
+        }
         val rbMonthly = RadioButton(context).apply {
             id = View.generateViewId()
             text = "Monthly"
         }
         val rbYearly = RadioButton(context).apply {
             id = View.generateViewId()
-            text = "Yearly / Annual"
+            text = "Yearly"
         }
         val rgFrequency = RadioGroup(context).apply {
             orientation = RadioGroup.HORIZONTAL
+            addView(rbOneTime)
             addView(rbMonthly)
             addView(rbYearly)
-            check(if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) rbYearly.id else rbMonthly.id)
+            check(
+                when {
+                    expense.isOneTimeLoan() -> rbOneTime.id
+                    expense.loanFrequency == LoanScheduler.FREQ_YEARLY -> rbYearly.id
+                    else -> rbMonthly.id
+                }
+            )
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -584,34 +881,76 @@ class CategoriesActivity : AppCompatActivity() {
             ).apply { bottomMargin = (12 * density).toInt() }
         }
         val etTotalCount = TextInputEditText(context).apply {
-            setText(expense.totalInstallments.toString())
+            setText((if (expense.totalInstallments > 0) expense.totalInstallments else 1).toString())
             inputType = InputType.TYPE_CLASS_NUMBER
         }
         tilTotal.addView(etTotalCount)
         container.addView(tilTotal)
 
+        val tilNotes = TextInputLayout(context).apply {
+            hint = "Notes (Optional)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etNotes = TextInputEditText(context).apply {
+            setText(expense.notes.orEmpty())
+            inputType = InputType.TYPE_CLASS_TEXT or
+                    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 2
+            maxLines = 4
+            gravity = Gravity.TOP or Gravity.START
+        }
+        tilNotes.addView(etNotes)
+        container.addView(tilNotes)
+
         val tvPreview = TextView(context).apply {
             textSize = 13f
             setTextColor(ContextCompat.getColor(context, R.color.colorPrimary))
-            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTypeface(null, Typeface.BOLD)
         }
         container.addView(tvPreview)
 
         fun refreshPreview() {
-            val total = (etTotalCount.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
-            val paid = (etPaidCount.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
+            val freq = when (rgFrequency.checkedRadioButtonId) {
+                rbOneTime.id -> LoanScheduler.FREQ_ONE_TIME
+                rbYearly.id -> LoanScheduler.FREQ_YEARLY
+                else -> LoanScheduler.FREQ_MONTHLY
+            }
             val amt = etAmount.text.toString().toDoubleOrNull() ?: 0.0
-            val freq = if (rgFrequency.checkedRadioButtonId == rbYearly.id) {
-                LoanScheduler.FREQ_YEARLY
-            } else {
-                LoanScheduler.FREQ_MONTHLY
+            val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+
+            if (freq == LoanScheduler.FREQ_ONE_TIME) {
+                tilAmount.hint = "Amount (₱)"
+                tilDate.hint = "Due Date (Tap to change)"
+                tvPaidLabel.text = "Status (0 = Unpaid, 1 = Paid)"
+                tilTotal.visibility = View.GONE
+                val paidVal = (etPaidCount.text.toString().toIntOrNull() ?: 0).coerceIn(0, 1)
+                if (etPaidCount.text.toString().toIntOrNull() != paidVal) {
+                    etPaidCount.setText(paidVal.toString())
+                }
+                val dueDate = LoanScheduler.calculateNextDueDate(selectedDate, freq, paidVal, 1) ?: selectedDate
+                tvPreview.text = if (paidVal >= 1) {
+                    "✓ Paid • One-Time Loan: ${format.format(amt)}"
+                } else {
+                    "Unpaid • One-Time Loan: ${format.format(amt)}\nDue: ${dateFormat.format(dueDate)}"
+                }
+                return
             }
 
+            tilTotal.visibility = View.VISIBLE
+            tilDate.hint = "Start Date (Tap to change)"
+            tvPaidLabel.text = "Payments Made (Paid)"
             tilAmount.hint = if (freq == LoanScheduler.FREQ_YEARLY) {
                 "Amount Per Year (₱)"
             } else {
                 "Amount Per Month (₱)"
             }
+
+            val total = (etTotalCount.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
+            val paid = (etPaidCount.text.toString().toIntOrNull() ?: 0).coerceAtLeast(0)
 
             if (total <= 0) {
                 tvPreview.text = "Enter at least 1 total payment"
@@ -630,17 +969,23 @@ class CategoriesActivity : AppCompatActivity() {
             } else {
                 if (total == 1) "mo" else "mos."
             }
-            val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
-            val nextDue = LoanScheduler.calculateNextDueDate(expense.date, freq, clampedPaid, total)
+            val nextDue = LoanScheduler.calculateNextDueDate(selectedDate, freq, clampedPaid, total)
 
             if (nextDue != null) {
-                val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
                 tvPreview.text =
                     "Total Loan: ${format.format(total * amt)} ($total $totalUnitLabel)\n" +
                             "Remaining: $remaining $unitLabel left (${format.format(remaining * amt)})\n" +
                             "Next due: ${dateFormat.format(nextDue)}"
             } else {
                 tvPreview.text = "Completed • Total Loan: ${format.format(total * amt)} ($total $totalUnitLabel paid)"
+            }
+        }
+
+        etDate.setOnClickListener {
+            showDatePicker(selectedDate) { picked ->
+                selectedDate = picked
+                etDate.setText(dateFormat.format(picked))
+                refreshPreview()
             }
         }
 
@@ -653,7 +998,11 @@ class CategoriesActivity : AppCompatActivity() {
 
         btnPlusPaid.setOnClickListener {
             val current = etPaidCount.text.toString().toIntOrNull() ?: 0
-            val maxTotal = etTotalCount.text.toString().toIntOrNull() ?: Int.MAX_VALUE
+            val maxTotal = if (rgFrequency.checkedRadioButtonId == rbOneTime.id) {
+                1
+            } else {
+                etTotalCount.text.toString().toIntOrNull() ?: Int.MAX_VALUE
+            }
             if (current < maxTotal) {
                 etPaidCount.setText((current + 1).toString())
             }
@@ -673,7 +1022,7 @@ class CategoriesActivity : AppCompatActivity() {
         refreshPreview()
 
         val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("Edit Loan Progress")
+            .setTitle("Edit Loan")
             .setView(scrollView)
             .setPositiveButton("Save", null)
             .setNegativeButton("Cancel", null)
@@ -681,22 +1030,36 @@ class CategoriesActivity : AppCompatActivity() {
 
         dialog.show()
 
-        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            etTitle.error = null
+            etAmount.error = null
+            etTotalCount.error = null
+            etPaidCount.error = null
+
             val newTitle = etTitle.text.toString().trim()
             val newAmount = etAmount.text.toString().toDoubleOrNull()
-            val newTotal = etTotalCount.text.toString().toIntOrNull() ?: 0
-            val newPaid = etPaidCount.text.toString().toIntOrNull() ?: -1
-            val newFreq = if (rgFrequency.checkedRadioButtonId == rbYearly.id) {
-                LoanScheduler.FREQ_YEARLY
+            val newNotes = etNotes.text?.toString()?.trim()
+            val newFreq = when (rgFrequency.checkedRadioButtonId) {
+                rbOneTime.id -> LoanScheduler.FREQ_ONE_TIME
+                rbYearly.id -> LoanScheduler.FREQ_YEARLY
+                else -> LoanScheduler.FREQ_MONTHLY
+            }
+            val newTotal = if (newFreq == LoanScheduler.FREQ_ONE_TIME) {
+                1
             } else {
-                LoanScheduler.FREQ_MONTHLY
+                etTotalCount.text.toString().toIntOrNull() ?: 0
+            }
+            val newPaid = if (newFreq == LoanScheduler.FREQ_ONE_TIME) {
+                (etPaidCount.text.toString().toIntOrNull() ?: 0).coerceIn(0, 1)
+            } else {
+                etPaidCount.text.toString().toIntOrNull() ?: -1
             }
 
             when {
                 newTitle.isEmpty() -> {
                     etTitle.error = "Title is required"
                 }
-                newAmount == null || newAmount <= 0 -> {
+                newAmount == null || newAmount <= 0.0 -> {
                     etAmount.error = "Enter a valid amount"
                 }
                 newTotal <= 0 -> {
@@ -712,7 +1075,10 @@ class CategoriesActivity : AppCompatActivity() {
                         newAmount = newAmount,
                         newFrequency = newFreq,
                         newTotalInstallments = newTotal,
-                        newPaidInstallments = newPaid
+                        newPaidInstallments = newPaid,
+                        newCategoryId = selectedCategoryId,
+                        newDate = selectedDate,
+                        newNotes = newNotes
                     )
                     Toast.makeText(context, "Loan updated", Toast.LENGTH_SHORT).show()
                     dialog.dismiss()
@@ -944,14 +1310,19 @@ class CategoryExpensesAdapter(
             }
         }
 
+        private fun ExpenseWithDetails.isOneTimeLoan(): Boolean {
+            return isLoan && (loanFrequency == LoanScheduler.FREQ_ONE_TIME || totalInstallments == 1)
+        }
+
         fun bind(expense: ExpenseWithDetails) {
             val context = binding.root.context
             val density = context.resources.displayMetrics.density
             binding.tvExpenseTitle.text = expense.title
 
+            val oneTimeLoan = expense.isOneTimeLoan()
             val hasLoanSchedule = expense.isLoan && expense.totalInstallments > 0
             val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
-            val freqSuffix = if (hasLoanSchedule) {
+            val freqSuffix = if (hasLoanSchedule && !oneTimeLoan) {
                 if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "/yr" else "/mo"
             } else {
                 ""
@@ -990,8 +1361,33 @@ class CategoryExpensesAdapter(
                 binding.tvExpenseAmount.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
             }
 
-            if (hasLoanSchedule) {
+            if (oneTimeLoan) {
                 binding.llLoanTracker.visibility = View.VISIBLE
+                binding.progressLoan.visibility = View.GONE
+                binding.tvLoanTotal.visibility = View.GONE
+                binding.tvLoanRemaining.visibility = View.GONE
+
+                if (isCompletedLoan) {
+                    binding.tvLoanStatus.text = "One-Time Loan • Settled"
+                    binding.tvLoanNextDue.text = "✓ Paid"
+                    binding.tvLoanNextDue.setTextColor(ContextCompat.getColor(context, R.color.card_completed_amount))
+                    binding.btnMarkLoanPaid.visibility = View.GONE
+                } else {
+                    binding.tvLoanStatus.text = "One-Time Loan • Unpaid"
+                    val dueText = expense.nextDueDate?.let { "Due: ${dateFormat.format(it)}" } ?: "Unpaid"
+                    binding.tvLoanNextDue.text = dueText
+                    binding.tvLoanNextDue.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
+                    binding.btnMarkLoanPaid.visibility = View.VISIBLE
+                    binding.btnMarkLoanPaid.text = "Mark as Paid"
+                    binding.btnMarkLoanPaid.setOnClickListener {
+                        onMarkPaidClick(expense)
+                    }
+                }
+            } else if (hasLoanSchedule) {
+                binding.llLoanTracker.visibility = View.VISIBLE
+                binding.progressLoan.visibility = View.VISIBLE
+                binding.tvLoanTotal.visibility = View.VISIBLE
+                binding.tvLoanRemaining.visibility = View.VISIBLE
 
                 val remaining = (expense.totalInstallments - expense.paidInstallments).coerceAtLeast(0)
                 val freqLabel = if (expense.loanFrequency == LoanScheduler.FREQ_YEARLY) "Yearly" else "Monthly"
@@ -1021,6 +1417,7 @@ class CategoryExpensesAdapter(
                     binding.tvLoanNextDue.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
                     binding.tvLoanRemaining.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
                     binding.btnMarkLoanPaid.visibility = View.VISIBLE
+                    binding.btnMarkLoanPaid.text = "Mark 1 Payment Paid"
                     binding.btnMarkLoanPaid.setOnClickListener {
                         onMarkPaidClick(expense)
                     }

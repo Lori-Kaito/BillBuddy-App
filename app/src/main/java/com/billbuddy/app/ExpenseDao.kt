@@ -57,6 +57,55 @@ interface ExpenseDao {
     )
 
     @Query("""
+        UPDATE expenses
+        SET title = :title,
+            amount = :amount,
+            categoryId = :categoryId,
+            date = :date,
+            notes = :notes,
+            updatedAt = :updatedAt
+        WHERE id = :expenseId
+    """)
+    suspend fun updatePersonalExpenseDetails(
+        expenseId: Long,
+        title: String,
+        amount: Double,
+        categoryId: Long,
+        date: Date,
+        notes: String?,
+        updatedAt: Date = Date()
+    )
+
+    @Query("""
+        UPDATE expenses
+        SET title = :title,
+            amount = :amount,
+            categoryId = :categoryId,
+            date = :date,
+            notes = :notes,
+            loanFrequency = :loanFrequency,
+            totalInstallments = :totalInstallments,
+            paidInstallments = :paidInstallments,
+            nextDueDate = :nextDueDate,
+            updatedAt = :updatedAt
+        WHERE id = :expenseId
+    """)
+    suspend fun updateFullLoanDetails(
+        expenseId: Long,
+        title: String,
+        amount: Double,
+        categoryId: Long,
+        date: Date,
+        notes: String?,
+        loanFrequency: String?,
+        totalInstallments: Int,
+        paidInstallments: Int,
+        nextDueDate: Date?,
+        updatedAt: Date = Date()
+    )
+
+
+    @Query("""
         SELECT * FROM expenses
         WHERE isPersonal = 1 AND isLoan = 1 AND paidInstallments < totalInstallments
         ORDER BY nextDueDate ASC, date DESC

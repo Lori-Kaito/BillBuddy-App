@@ -1,20 +1,30 @@
 package com.billbuddy.app
 
+import android.app.DatePickerDialog
+import android.content.Context
+import android.content.DialogInterface
 import android.content.res.ColorStateList
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ArrayAdapter
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.RadioButton
@@ -27,9 +37,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.billbuddy.app.databinding.ActivityPersonalHistoryBinding
@@ -39,12 +46,21 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.*
 
 class PersonalHistoryActivity : AppCompatActivity() {
+
+    companion object {
+        private const val PREFS_NAME = "billbuddy_prefs"
+        private const val KEY_HISTORY_SORT = "history_sort"
+        private const val ALL_CATEGORIES = "All Categories"
+    }
 
     private lateinit var binding: ActivityPersonalHistoryBinding
     private lateinit var viewModel: PersonalHistoryViewModel
@@ -54,12 +70,45 @@ class PersonalHistoryActivity : AppCompatActivity() {
         ALL, ACTIVE_LOANS, COMPLETED, ONE_TIME
     }
 
+    private enum class HistorySort(val prefKey: String, val label: String) {
+        DATE_DESC("DATE_DESC", "Newest First"),
+        DATE_ASC("DATE_ASC", "Oldest First"),
+        DUE_ASC("DUE_ASC", "Due: Soonest"),
+        DUE_DESC("DUE_DESC", "Due: Latest"),
+        AMOUNT_DESC("AMOUNT_DESC", "Amount: High–Low"),
+        AMOUNT_ASC("AMOUNT_ASC", "Amount: Low–High"),
+        CATEGORY_GROUP("CATEGORY_GROUP", "Category (A–Z)"),
+        TITLE_ASC("TITLE_ASC", "Title (A–Z)");
+
+        companion object {
+            fun fromPrefKey(key: String?): HistorySort {
+                return values().firstOrNull { it.prefKey == key } ?: DATE_DESC
+            }
+        }
+    }
+
     private var allExpenses: List<ExpenseWithDetails> = emptyList()
+    private var allCategories: List<Category> = emptyList()
     private var currentFilter = HistoryFilter.ALL
+    private var currentSort = HistorySort.DATE_DESC
+    private var currentCategory = ALL_CATEGORIES
     private var currentQuery = ""
+    private var availableCategories: List<String> = listOf(ALL_CATEGORIES)
 
     private fun ExpenseWithDetails.isOneTimeLoan(): Boolean {
         return isLoan && (loanFrequency == LoanScheduler.FREQ_ONE_TIME || totalInstallments == 1)
+    }
+
+    private fun ExpenseWithDetails.isCompletedLoan(): Boolean {
+        return isLoan && totalInstallments > 0 && paidInstallments >= totalInstallments
+    }
+
+    private fun ExpenseWithDetails.effectiveAmount(): Double {
+        return if (isLoan && totalInstallments > 0) amount * totalInstallments else amount
+    }
+
+    private fun ExpenseWithDetails.activeDueTimestamp(): Long? {
+        return if (isLoan && !isCompletedLoan()) nextDueDate?.time else null
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -134,6 +183,9 @@ class PersonalHistoryActivity : AppCompatActivity() {
             applyFilters()
         }
 
+        setupSortDropdown()
+        setupCategoryDropdown()
+
         binding.etSearchHistory.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
@@ -142,6 +194,96 @@ class PersonalHistoryActivity : AppCompatActivity() {
                 applyFilters()
             }
         })
+    }
+
+    private fun setupSortDropdown() {
+        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        currentSort = HistorySort.fromPrefKey(prefs.getString(KEY_HISTORY_SORT, HistorySort.DATE_DESC.prefKey))
+
+        val sortLabels = HistorySort.values().map { it.label }
+        val sortAdapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, sortLabels)
+        binding.actvSortHistory.setAdapter(sortAdapter)
+        binding.actvSortHistory.setText(currentSort.label, false)
+
+        binding.actvSortHistory.setOnItemClickListener { _, _, position, _ ->
+            currentSort = HistorySort.values()[position]
+            prefs.edit().putString(KEY_HISTORY_SORT, currentSort.prefKey).apply()
+            applyFilters()
+        }
+    }
+
+    private fun setupCategoryDropdown() {
+        val catAdapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, availableCategories)
+        binding.actvFilterCategory.setAdapter(catAdapter)
+        binding.actvFilterCategory.setText(currentCategory, false)
+
+        binding.actvFilterCategory.setOnItemClickListener { _, _, position, _ ->
+            currentCategory = availableCategories.getOrElse(position) { ALL_CATEGORIES }
+            applyFilters()
+        }
+    }
+
+    private fun updateCategoryDropdown(expenses: List<ExpenseWithDetails>) {
+        val categoriesFromData = expenses
+            .map { it.categoryName.ifBlank { "Others" } }
+            .distinct()
+            .sortedBy { it.lowercase(Locale.getDefault()) }
+
+        val updatedList = listOf(ALL_CATEGORIES) + categoriesFromData
+        if (updatedList != availableCategories) {
+            availableCategories = updatedList
+            val catAdapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, availableCategories)
+            binding.actvFilterCategory.setAdapter(catAdapter)
+
+            if (currentCategory !in availableCategories) {
+                currentCategory = ALL_CATEGORIES
+            }
+            binding.actvFilterCategory.setText(currentCategory, false)
+        } else if (binding.actvFilterCategory.text.isNullOrBlank()) {
+            binding.actvFilterCategory.setText(currentCategory, false)
+        }
+    }
+
+    private fun sortExpenses(items: List<ExpenseWithDetails>, sortMode: HistorySort): List<ExpenseWithDetails> {
+        return when (sortMode) {
+            HistorySort.DUE_ASC -> items.sortedWith { a, b ->
+                val dueA = a.activeDueTimestamp()
+                val dueB = b.activeDueTimestamp()
+                when {
+                    dueA != null && dueB != null -> {
+                        val cmp = dueA.compareTo(dueB)
+                        if (cmp != 0) cmp else b.date.time.compareTo(a.date.time)
+                    }
+                    dueA != null -> -1
+                    dueB != null -> 1
+                    else -> b.date.time.compareTo(a.date.time)
+                }
+            }
+            HistorySort.DUE_DESC -> items.sortedWith { a, b ->
+                val dueA = a.activeDueTimestamp()
+                val dueB = b.activeDueTimestamp()
+                when {
+                    dueA != null && dueB != null -> {
+                        val cmp = dueB.compareTo(dueA)
+                        if (cmp != 0) cmp else b.date.time.compareTo(a.date.time)
+                    }
+                    dueA != null -> -1
+                    dueB != null -> 1
+                    else -> b.date.time.compareTo(a.date.time)
+                }
+            }
+            HistorySort.DATE_ASC -> items.sortedBy { it.date.time }
+            HistorySort.AMOUNT_DESC -> items.sortedWith(
+                compareByDescending<ExpenseWithDetails> { it.effectiveAmount() }
+                    .thenByDescending { it.date.time }
+            )
+            HistorySort.AMOUNT_ASC -> items.sortedWith(
+                compareBy<ExpenseWithDetails> { it.effectiveAmount() }
+                    .thenByDescending { it.date.time }
+            )
+            HistorySort.TITLE_ASC -> items.sortedBy { it.title.lowercase(Locale.getDefault()) }
+            HistorySort.DATE_DESC, HistorySort.CATEGORY_GROUP -> items.sortedByDescending { it.date.time }
+        }
     }
 
     private fun styleChipForTheme(chip: Chip) {
@@ -164,26 +306,47 @@ class PersonalHistoryActivity : AppCompatActivity() {
         val queryLower = currentQuery.lowercase(Locale.getDefault())
 
         val filtered = allExpenses.filter { expense ->
-            val isCompletedLoan = expense.isLoan &&
-                    expense.totalInstallments > 0 &&
-                    expense.paidInstallments >= expense.totalInstallments
+            val isCompleted = expense.isCompletedLoan()
             val isOneTimeItem = !expense.isLoan || expense.isOneTimeLoan()
+            val catName = expense.categoryName.ifBlank { "Others" }
 
             val matchesFilter = when (currentFilter) {
                 HistoryFilter.ALL -> true
-                HistoryFilter.ACTIVE_LOANS -> expense.isLoan && !isCompletedLoan
-                HistoryFilter.COMPLETED -> isCompletedLoan
+                HistoryFilter.ACTIVE_LOANS -> expense.isLoan && !isCompleted
+                HistoryFilter.COMPLETED -> isCompleted
                 HistoryFilter.ONE_TIME -> isOneTimeItem
             }
 
+            val matchesCategory = currentCategory == ALL_CATEGORIES || catName == currentCategory
+
             val matchesQuery = queryLower.isEmpty() ||
                     expense.title.lowercase(Locale.getDefault()).contains(queryLower) ||
-                    expense.categoryName.lowercase(Locale.getDefault()).contains(queryLower)
+                    catName.lowercase(Locale.getDefault()).contains(queryLower)
 
-            matchesFilter && matchesQuery
+            matchesFilter && matchesCategory && matchesQuery
         }
 
-        adapter.submitList(filtered)
+        val displayItems = mutableListOf<HistoryListItem>()
+        if (filtered.isNotEmpty()) {
+            if (currentSort == HistorySort.CATEGORY_GROUP) {
+                val grouped = filtered.groupBy { it.categoryName.ifBlank { "Others" } }
+                val sortedCategories = grouped.keys.sortedBy { it.lowercase(Locale.getDefault()) }
+                sortedCategories.forEach { catName ->
+                    val groupItems = sortExpenses(grouped[catName].orEmpty(), HistorySort.DATE_DESC)
+                    val subtotal = groupItems.sumOf { it.effectiveAmount() }
+                    displayItems.add(HistoryListItem.CategoryHeader(catName, groupItems.size, subtotal))
+                    groupItems.forEach { expense ->
+                        displayItems.add(HistoryListItem.ExpenseItem(expense))
+                    }
+                }
+            } else {
+                sortExpenses(filtered, currentSort).forEach { expense ->
+                    displayItems.add(HistoryListItem.ExpenseItem(expense))
+                }
+            }
+        }
+
+        adapter.submitList(displayItems)
 
         if (filtered.isEmpty()) {
             binding.rvPersonalHistory.visibility = View.GONE
@@ -245,14 +408,78 @@ class PersonalHistoryActivity : AppCompatActivity() {
     private fun observeData() {
         viewModel.personalExpenses.observe(this) { expenses ->
             allExpenses = expenses ?: emptyList()
+            updateCategoryDropdown(allExpenses)
             applyFilters()
+        }
+
+        viewModel.categories.observe(this) { categories ->
+            allCategories = categories ?: emptyList()
+        }
+    }
+
+    private fun showCategoryPicker(
+        currentCategoryId: Long,
+        onSelected: (categoryId: Long, categoryName: String) -> Unit
+    ) {
+        if (allCategories.isEmpty()) {
+            Toast.makeText(this, "No categories available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val names = allCategories.map { it.name }.toTypedArray()
+        val checkedIndex = allCategories.indexOfFirst { it.id == currentCategoryId }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Select Category")
+            .setSingleChoiceItems(names, checkedIndex) { dialog, which ->
+                val picked = allCategories[which]
+                onSelected(picked.id, picked.name)
+                dialog.dismiss()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun showDatePicker(currentDate: Date, onPicked: (Date) -> Unit) {
+        val cal = Calendar.getInstance().apply { time = currentDate }
+        DatePickerDialog(
+            this,
+            { _, year, month, dayOfMonth ->
+                cal.set(Calendar.YEAR, year)
+                cal.set(Calendar.MONTH, month)
+                cal.set(Calendar.DAY_OF_MONTH, dayOfMonth)
+                // Avoid UTC+8 local midnight shifting to the previous year in SQLite unixepoch queries
+                if (cal.get(Calendar.HOUR_OF_DAY) < 8) {
+                    cal.set(Calendar.HOUR_OF_DAY, 12)
+                    cal.set(Calendar.MINUTE, 0)
+                    cal.set(Calendar.SECOND, 0)
+                    cal.set(Calendar.MILLISECOND, 0)
+                }
+                onPicked(cal.time)
+            },
+            cal.get(Calendar.YEAR),
+            cal.get(Calendar.MONTH),
+            cal.get(Calendar.DAY_OF_MONTH)
+        ).show()
+    }
+
+    private fun makePickerField(text: String): TextInputEditText {
+        return TextInputEditText(this).apply {
+            setText(text)
+            isFocusable = false
+            isFocusableInTouchMode = false
+            isClickable = true
+            isCursorVisible = false
+            isLongClickable = false
+            inputType = InputType.TYPE_NULL
         }
     }
 
     private fun showExpenseDetails(expense: ExpenseWithDetails) {
         val dialogView = createExpenseDetailsView(expense)
 
-        val builder = MaterialAlertDialogBuilder(this)
+        val neutralLabel = if (expense.isLoan) "Edit Loan" else "Edit"
+
+        MaterialAlertDialogBuilder(this)
             .setTitle("Expense Details")
             .setView(dialogView)
             .setPositiveButton("Close") { dialog, _ ->
@@ -262,21 +489,168 @@ class PersonalHistoryActivity : AppCompatActivity() {
                 dialog.dismiss()
                 showDeleteConfirmation(expense)
             }
-
-        if (expense.isLoan) {
-            builder.setNeutralButton("Edit Loan") { dialog, _ ->
+            .setNeutralButton(neutralLabel) { dialog, _ ->
                 dialog.dismiss()
-                showEditLoanDialog(expense)
+                if (expense.isLoan) {
+                    showEditLoanDialog(expense)
+                } else {
+                    showEditExpenseDialog(expense)
+                }
+            }
+            .create()
+            .show()
+    }
+
+    private fun showEditExpenseDialog(expense: ExpenseWithDetails) {
+        val context = this
+        val density = resources.displayMetrics.density
+        val pad = (16 * density).toInt()
+        val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+
+        var selectedCategoryId = expense.categoryId
+        var selectedCategoryName = allCategories.firstOrNull { it.id == expense.categoryId }?.name
+            ?: expense.categoryName.ifBlank { "Others" }
+        var selectedDate = expense.date
+
+        val scrollView = ScrollView(context)
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (8 * density).toInt(), pad, (8 * density).toInt())
+        }
+        scrollView.addView(container)
+
+        val tilTitle = TextInputLayout(context).apply {
+            hint = "Expense Title"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etTitle = TextInputEditText(context).apply {
+            setText(expense.title)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        tilTitle.addView(etTitle)
+        container.addView(tilTitle)
+
+        val tilAmount = TextInputLayout(context).apply {
+            hint = "Amount (₱)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etAmount = TextInputEditText(context).apply {
+            setText(String.format(Locale.US, "%.2f", expense.amount))
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        tilAmount.addView(etAmount)
+        container.addView(tilAmount)
+
+        val tilCategory = TextInputLayout(context).apply {
+            hint = "Category (Tap to change)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etCategory = makePickerField(selectedCategoryName)
+        etCategory.setOnClickListener {
+            showCategoryPicker(selectedCategoryId) { id, name ->
+                selectedCategoryId = id
+                selectedCategoryName = name
+                etCategory.setText(name)
             }
         }
+        tilCategory.addView(etCategory)
+        container.addView(tilCategory)
 
-        builder.create().show()
+        val tilDate = TextInputLayout(context).apply {
+            hint = "Date (Tap to change)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etDate = makePickerField(dateFormat.format(selectedDate))
+        etDate.setOnClickListener {
+            showDatePicker(selectedDate) { picked ->
+                selectedDate = picked
+                etDate.setText(dateFormat.format(picked))
+            }
+        }
+        tilDate.addView(etDate)
+        container.addView(tilDate)
+
+        val tilNotes = TextInputLayout(context).apply {
+            hint = "Notes (Optional)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val etNotes = TextInputEditText(context).apply {
+            setText(expense.notes.orEmpty())
+            inputType = InputType.TYPE_CLASS_TEXT or
+                    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 2
+            maxLines = 4
+            gravity = Gravity.TOP or Gravity.START
+        }
+        tilNotes.addView(etNotes)
+        container.addView(tilNotes)
+
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle("Edit Expense")
+            .setView(scrollView)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+
+        dialog.show()
+
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            etTitle.error = null
+            etAmount.error = null
+
+            val newTitle = etTitle.text.toString().trim()
+            val newAmount = etAmount.text.toString().toDoubleOrNull()
+            val newNotes = etNotes.text?.toString()?.trim()
+
+            when {
+                newTitle.isEmpty() -> {
+                    etTitle.error = "Title is required"
+                }
+                newAmount == null || newAmount <= 0.0 -> {
+                    etAmount.error = "Enter a valid amount"
+                }
+                else -> {
+                    viewModel.updatePersonalExpense(
+                        expense = expense,
+                        newTitle = newTitle,
+                        newAmount = newAmount,
+                        newCategoryId = selectedCategoryId,
+                        newDate = selectedDate,
+                        newNotes = newNotes
+                    )
+                    Toast.makeText(context, "Expense updated", Toast.LENGTH_SHORT).show()
+                    dialog.dismiss()
+                }
+            }
+        }
     }
 
     private fun showEditLoanDialog(expense: ExpenseWithDetails) {
         val context = this
         val density = resources.displayMetrics.density
         val pad = (16 * density).toInt()
+        val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+
+        var selectedCategoryId = expense.categoryId
+        var selectedCategoryName = allCategories.firstOrNull { it.id == expense.categoryId }?.name
+            ?: expense.categoryName.ifBlank { "Others" }
+        var selectedDate = expense.date
 
         val scrollView = ScrollView(context)
         val container = LinearLayout(context).apply {
@@ -294,7 +668,7 @@ class PersonalHistoryActivity : AppCompatActivity() {
         }
         val etTitle = TextInputEditText(context).apply {
             setText(expense.title)
-            inputType = InputType.TYPE_CLASS_TEXT
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         }
         tilTitle.addView(etTitle)
         container.addView(tilTitle)
@@ -316,6 +690,35 @@ class PersonalHistoryActivity : AppCompatActivity() {
         }
         tilAmount.addView(etAmount)
         container.addView(tilAmount)
+
+        val tilCategory = TextInputLayout(context).apply {
+            hint = "Category (Tap to change)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etCategory = makePickerField(selectedCategoryName)
+        etCategory.setOnClickListener {
+            showCategoryPicker(selectedCategoryId) { id, name ->
+                selectedCategoryId = id
+                selectedCategoryName = name
+                etCategory.setText(name)
+            }
+        }
+        tilCategory.addView(etCategory)
+        container.addView(tilCategory)
+
+        val tilDate = TextInputLayout(context).apply {
+            hint = if (expense.isOneTimeLoan()) "Due Date (Tap to change)" else "Start Date (Tap to change)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etDate = makePickerField(dateFormat.format(selectedDate))
+        tilDate.addView(etDate)
+        container.addView(tilDate)
 
         val tvFreqLabel = TextView(context).apply {
             text = "Payment Frequency"
@@ -426,10 +829,29 @@ class PersonalHistoryActivity : AppCompatActivity() {
         tilTotal.addView(etTotalCount)
         container.addView(tilTotal)
 
+        val tilNotes = TextInputLayout(context).apply {
+            hint = "Notes (Optional)"
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = (12 * density).toInt() }
+        }
+        val etNotes = TextInputEditText(context).apply {
+            setText(expense.notes.orEmpty())
+            inputType = InputType.TYPE_CLASS_TEXT or
+                    InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                    InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 2
+            maxLines = 4
+            gravity = Gravity.TOP or Gravity.START
+        }
+        tilNotes.addView(etNotes)
+        container.addView(tilNotes)
+
         val tvPreview = TextView(context).apply {
             textSize = 13f
             setTextColor(ContextCompat.getColor(context, R.color.colorPrimary))
-            setTypeface(null, android.graphics.Typeface.BOLD)
+            setTypeface(null, Typeface.BOLD)
         }
         container.addView(tvPreview)
 
@@ -444,14 +866,14 @@ class PersonalHistoryActivity : AppCompatActivity() {
 
             if (freq == LoanScheduler.FREQ_ONE_TIME) {
                 tilAmount.hint = "Amount (₱)"
+                tilDate.hint = "Due Date (Tap to change)"
                 tvPaidLabel.text = "Status (0 = Unpaid, 1 = Paid)"
                 tilTotal.visibility = View.GONE
                 val paidVal = (etPaidCount.text.toString().toIntOrNull() ?: 0).coerceIn(0, 1)
                 if (etPaidCount.text.toString().toIntOrNull() != paidVal) {
                     etPaidCount.setText(paidVal.toString())
                 }
-                val dueDate = expense.nextDueDate ?: expense.date
-                val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
+                val dueDate = LoanScheduler.calculateNextDueDate(selectedDate, freq, paidVal, 1) ?: selectedDate
                 tvPreview.text = if (paidVal >= 1) {
                     "✓ Paid • One-Time Loan: ${format.format(amt)}"
                 } else {
@@ -461,6 +883,7 @@ class PersonalHistoryActivity : AppCompatActivity() {
             }
 
             tilTotal.visibility = View.VISIBLE
+            tilDate.hint = "Start Date (Tap to change)"
             tvPaidLabel.text = "Payments Made (Paid)"
             tilAmount.hint = if (freq == LoanScheduler.FREQ_YEARLY) {
                 "Amount Per Year (₱)"
@@ -488,16 +911,23 @@ class PersonalHistoryActivity : AppCompatActivity() {
             } else {
                 if (total == 1) "mo" else "mos."
             }
-            val nextDue = LoanScheduler.calculateNextDueDate(expense.date, freq, clampedPaid, total)
+            val nextDue = LoanScheduler.calculateNextDueDate(selectedDate, freq, clampedPaid, total)
 
             if (nextDue != null) {
-                val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.US)
                 tvPreview.text =
                     "Total Loan: ${format.format(total * amt)} ($total $totalUnitLabel)\n" +
                             "Remaining: $remaining $unitLabel left (${format.format(remaining * amt)})\n" +
                             "Next due: ${dateFormat.format(nextDue)}"
             } else {
                 tvPreview.text = "Completed • Total Loan: ${format.format(total * amt)} ($total $totalUnitLabel paid)"
+            }
+        }
+
+        etDate.setOnClickListener {
+            showDatePicker(selectedDate) { picked ->
+                selectedDate = picked
+                etDate.setText(dateFormat.format(picked))
+                refreshPreview()
             }
         }
 
@@ -534,7 +964,7 @@ class PersonalHistoryActivity : AppCompatActivity() {
         refreshPreview()
 
         val dialog = MaterialAlertDialogBuilder(context)
-            .setTitle("Edit Loan Progress")
+            .setTitle("Edit Loan")
             .setView(scrollView)
             .setPositiveButton("Save", null)
             .setNegativeButton("Cancel", null)
@@ -542,9 +972,15 @@ class PersonalHistoryActivity : AppCompatActivity() {
 
         dialog.show()
 
-        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+            etTitle.error = null
+            etAmount.error = null
+            etTotalCount.error = null
+            etPaidCount.error = null
+
             val newTitle = etTitle.text.toString().trim()
             val newAmount = etAmount.text.toString().toDoubleOrNull()
+            val newNotes = etNotes.text?.toString()?.trim()
             val newFreq = when (rgFrequency.checkedRadioButtonId) {
                 rbOneTime.id -> LoanScheduler.FREQ_ONE_TIME
                 rbYearly.id -> LoanScheduler.FREQ_YEARLY
@@ -565,7 +1001,7 @@ class PersonalHistoryActivity : AppCompatActivity() {
                 newTitle.isEmpty() -> {
                     etTitle.error = "Title is required"
                 }
-                newAmount == null || newAmount <= 0 -> {
+                newAmount == null || newAmount <= 0.0 -> {
                     etAmount.error = "Enter a valid amount"
                 }
                 newTotal <= 0 -> {
@@ -581,7 +1017,10 @@ class PersonalHistoryActivity : AppCompatActivity() {
                         newAmount = newAmount,
                         newFrequency = newFreq,
                         newTotalInstallments = newTotal,
-                        newPaidInstallments = newPaid
+                        newPaidInstallments = newPaid,
+                        newCategoryId = selectedCategoryId,
+                        newDate = selectedDate,
+                        newNotes = newNotes
                     )
                     Toast.makeText(context, "Loan updated", Toast.LENGTH_SHORT).show()
                     dialog.dismiss()
@@ -605,7 +1044,7 @@ class PersonalHistoryActivity : AppCompatActivity() {
         val titleValue = TextView(context)
         titleValue.text = expense.title
         titleValue.textSize = 18f
-        titleValue.setTypeface(null, android.graphics.Typeface.BOLD)
+        titleValue.setTypeface(null, Typeface.BOLD)
         titleValue.setPadding(0, 8, 0, 16)
         layout.addView(titleValue)
 
@@ -632,7 +1071,7 @@ class PersonalHistoryActivity : AppCompatActivity() {
         amountValue.text = "${format.format(expense.amount)}$freqSuffix"
         amountValue.textSize = 20f
         amountValue.setTextColor(ContextCompat.getColor(context, R.color.amount_text_color))
-        amountValue.setTypeface(null, android.graphics.Typeface.BOLD)
+        amountValue.setTypeface(null, Typeface.BOLD)
         amountValue.setPadding(0, 8, 0, 16)
         layout.addView(amountValue)
 
@@ -858,32 +1297,168 @@ class PersonalHistoryActivity : AppCompatActivity() {
     }
 }
 
+sealed class HistoryListItem {
+    data class CategoryHeader(
+        val categoryName: String,
+        val itemCount: Int,
+        val subtotal: Double
+    ) : HistoryListItem()
+
+    data class ExpenseItem(
+        val expense: ExpenseWithDetails
+    ) : HistoryListItem()
+}
+
 class PersonalExpenseAdapter(
     private val onItemClick: (ExpenseWithDetails) -> Unit,
     private val onMarkPaidClick: (ExpenseWithDetails) -> Unit
-) : RecyclerView.Adapter<PersonalExpenseAdapter.ExpenseViewHolder>() {
+) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
-    private var expenses = listOf<ExpenseWithDetails>()
+    companion object {
+        private const val VIEW_TYPE_HEADER = 0
+        private const val VIEW_TYPE_EXPENSE = 1
+    }
 
-    fun submitList(newExpenses: List<ExpenseWithDetails>) {
-        expenses = newExpenses
+    private var items = listOf<HistoryListItem>()
+
+    fun submitList(newItems: List<HistoryListItem>) {
+        items = newItems
         notifyDataSetChanged()
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ExpenseViewHolder {
-        val binding = ItemPersonalExpenseBinding.inflate(
-            LayoutInflater.from(parent.context),
-            parent,
-            false
-        )
-        return ExpenseViewHolder(binding)
+    override fun getItemViewType(position: Int): Int {
+        return when (items[position]) {
+            is HistoryListItem.CategoryHeader -> VIEW_TYPE_HEADER
+            is HistoryListItem.ExpenseItem -> VIEW_TYPE_EXPENSE
+        }
     }
 
-    override fun onBindViewHolder(holder: ExpenseViewHolder, position: Int) {
-        holder.bind(expenses[position])
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+        return if (viewType == VIEW_TYPE_HEADER) {
+            val context = parent.context
+            val density = context.resources.displayMetrics.density
+
+            val wrapper = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.MATCH_PARENT,
+                    RecyclerView.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            val tvCategoryName = TextView(context).apply {
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                layoutParams = LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+                ).apply {
+                    marginEnd = (8 * density).toInt()
+                }
+            }
+
+            val tvCategorySummary = TextView(context).apply {
+                textSize = 12f
+                setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            }
+
+            val divider = View(context).apply {
+                setBackgroundColor(ContextCompat.getColor(context, R.color.card_stroke))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (1 * density).toInt().coerceAtLeast(1)
+                ).apply {
+                    topMargin = (6 * density).toInt()
+                }
+            }
+
+            row.addView(tvCategoryName)
+            row.addView(tvCategorySummary)
+            wrapper.addView(row)
+            wrapper.addView(divider)
+
+            CategoryHeaderViewHolder(wrapper, tvCategoryName, tvCategorySummary)
+        } else {
+            val binding = ItemPersonalExpenseBinding.inflate(
+                LayoutInflater.from(parent.context),
+                parent,
+                false
+            )
+            ExpenseViewHolder(binding)
+        }
     }
 
-    override fun getItemCount() = expenses.size
+    override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+        when (val item = items[position]) {
+            is HistoryListItem.CategoryHeader -> {
+                (holder as CategoryHeaderViewHolder).bind(item, isFirst = position == 0)
+            }
+            is HistoryListItem.ExpenseItem -> {
+                (holder as ExpenseViewHolder).bind(item.expense)
+            }
+        }
+    }
+
+    override fun getItemCount() = items.size
+
+    inner class CategoryHeaderViewHolder(
+        private val root: LinearLayout,
+        private val tvCategoryName: TextView,
+        private val tvCategorySummary: TextView
+    ) : RecyclerView.ViewHolder(root) {
+
+        fun bind(header: HistoryListItem.CategoryHeader, isFirst: Boolean) {
+            val context = root.context
+            val density = context.resources.displayMetrics.density
+            val topPad = ((if (isFirst) 6 else 16) * density).toInt()
+            root.setPadding(
+                (8 * density).toInt(),
+                topPad,
+                (8 * density).toInt(),
+                (6 * density).toInt()
+            )
+
+            tvCategoryName.text = header.categoryName
+            val format = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-PH"))
+            val itemWord = if (header.itemCount == 1) "item" else "items"
+            val summaryText = "${header.itemCount} $itemWord • ${format.format(header.subtotal)}"
+            val spannable = SpannableString(summaryText)
+            val amountStart = summaryText.indexOf("• ") + 2
+            if (amountStart in 2 until summaryText.length) {
+                val amountColor = ContextCompat.getColor(context, R.color.amount_text_color)
+                spannable.setSpan(
+                    ForegroundColorSpan(amountColor),
+                    amountStart,
+                    summaryText.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                spannable.setSpan(
+                    StyleSpan(Typeface.BOLD),
+                    amountStart,
+                    summaryText.length,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+            }
+            tvCategorySummary.text = spannable
+        }
+    }
 
     inner class ExpenseViewHolder(
         private val binding: ItemPersonalExpenseBinding
@@ -893,7 +1468,10 @@ class PersonalExpenseAdapter(
             binding.root.setOnClickListener {
                 val position = bindingAdapterPosition
                 if (position != RecyclerView.NO_POSITION) {
-                    onItemClick(expenses[position])
+                    val item = items.getOrNull(position) as? HistoryListItem.ExpenseItem
+                    if (item != null) {
+                        onItemClick(item.expense)
+                    }
                 }
             }
         }

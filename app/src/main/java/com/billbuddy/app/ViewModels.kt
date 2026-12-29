@@ -339,8 +339,33 @@ class GroupDetailViewModel(
 class PersonalHistoryViewModel(application: Application) : AndroidViewModel(application) {
     private val database = BillBuddyDatabase.getDatabase(application)
     private val expenseDao = database.expenseDao()
+    private val categoryDao = database.categoryDao()
 
     val personalExpenses = expenseDao.getPersonalExpensesWithDetails()
+    val categories: LiveData<List<Category>> = categoryDao.getAllCategories()
+
+    fun updatePersonalExpense(
+        expense: ExpenseWithDetails,
+        newTitle: String,
+        newAmount: Double,
+        newCategoryId: Long,
+        newDate: Date,
+        newNotes: String?
+    ) {
+        viewModelScope.launch {
+            expenseDao.updatePersonalExpenseDetails(
+                expenseId = expense.id,
+                title = newTitle,
+                amount = newAmount,
+                categoryId = newCategoryId,
+                date = newDate,
+                notes = newNotes?.trim()?.takeIf { it.isNotEmpty() },
+                updatedAt = Date()
+            )
+            AutoSyncController.triggerDebouncedSync()
+        }
+    }
+
 
     fun deleteExpense(expense: Expense) {
         viewModelScope.launch {
@@ -405,26 +430,34 @@ class PersonalHistoryViewModel(application: Application) : AndroidViewModel(appl
         newAmount: Double,
         newFrequency: String,
         newTotalInstallments: Int,
-        newPaidInstallments: Int
+        newPaidInstallments: Int,
+        newCategoryId: Long = expense.categoryId,
+        newDate: Date = expense.date,
+        newNotes: String? = expense.notes
     ) {
         viewModelScope.launch {
             val appContext = getApplication<Application>()
+            val cleanedNotes = newNotes?.trim()?.takeIf { it.isNotEmpty() }
             val clampedPaid = newPaidInstallments.coerceIn(0, newTotalInstallments)
             val nextDue = LoanScheduler.calculateNextDueDate(
-                startDate = expense.date,
+                startDate = newDate,
                 frequency = newFrequency,
                 paidInstallments = clampedPaid,
                 totalInstallments = newTotalInstallments
             )
 
-            expenseDao.updateLoanDetails(
+            expenseDao.updateFullLoanDetails(
                 expenseId = expense.id,
                 title = newTitle,
                 amount = newAmount,
+                categoryId = newCategoryId,
+                date = newDate,
+                notes = cleanedNotes,
                 loanFrequency = newFrequency,
                 totalInstallments = newTotalInstallments,
                 paidInstallments = clampedPaid,
-                nextDueDate = nextDue
+                nextDueDate = nextDue,
+                updatedAt = Date()
             )
 
             if (clampedPaid >= newTotalInstallments) {
@@ -434,9 +467,9 @@ class PersonalHistoryViewModel(application: Application) : AndroidViewModel(appl
                     id = expense.id,
                     title = newTitle,
                     amount = newAmount,
-                    categoryId = expense.categoryId,
-                    date = expense.date,
-                    notes = expense.notes,
+                    categoryId = newCategoryId,
+                    date = newDate,
+                    notes = cleanedNotes,
                     receiptImagePath = expense.receiptImagePath,
                     isPersonal = expense.isPersonal,
                     groupId = expense.groupId,
@@ -734,32 +767,63 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun updatePersonalExpense(
+        expense: ExpenseWithDetails,
+        newTitle: String,
+        newAmount: Double,
+        newCategoryId: Long,
+        newDate: Date,
+        newNotes: String?
+    ) {
+        viewModelScope.launch {
+            expenseDao.updatePersonalExpenseDetails(
+                expenseId = expense.id,
+                title = newTitle,
+                amount = newAmount,
+                categoryId = newCategoryId,
+                date = newDate,
+                notes = newNotes?.trim()?.takeIf { it.isNotEmpty() },
+                updatedAt = Date()
+            )
+            loadCategoriesWithStats()
+            AutoSyncController.triggerDebouncedSync()
+        }
+    }
+
     fun updateLoanDetails(
         expense: ExpenseWithDetails,
         newTitle: String,
         newAmount: Double,
         newFrequency: String,
         newTotalInstallments: Int,
-        newPaidInstallments: Int
+        newPaidInstallments: Int,
+        newCategoryId: Long = expense.categoryId,
+        newDate: Date = expense.date,
+        newNotes: String? = expense.notes
     ) {
         viewModelScope.launch {
             val appContext = getApplication<Application>()
+            val cleanedNotes = newNotes?.trim()?.takeIf { it.isNotEmpty() }
             val clampedPaid = newPaidInstallments.coerceIn(0, newTotalInstallments)
             val nextDue = LoanScheduler.calculateNextDueDate(
-                startDate = expense.date,
+                startDate = newDate,
                 frequency = newFrequency,
                 paidInstallments = clampedPaid,
                 totalInstallments = newTotalInstallments
             )
 
-            expenseDao.updateLoanDetails(
+            expenseDao.updateFullLoanDetails(
                 expenseId = expense.id,
                 title = newTitle,
                 amount = newAmount,
+                categoryId = newCategoryId,
+                date = newDate,
+                notes = cleanedNotes,
                 loanFrequency = newFrequency,
                 totalInstallments = newTotalInstallments,
                 paidInstallments = clampedPaid,
-                nextDueDate = nextDue
+                nextDueDate = nextDue,
+                updatedAt = Date()
             )
 
             if (clampedPaid >= newTotalInstallments) {
@@ -769,9 +833,9 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
                     id = expense.id,
                     title = newTitle,
                     amount = newAmount,
-                    categoryId = expense.categoryId,
-                    date = expense.date,
-                    notes = expense.notes,
+                    categoryId = newCategoryId,
+                    date = newDate,
+                    notes = cleanedNotes,
                     receiptImagePath = expense.receiptImagePath,
                     isPersonal = expense.isPersonal,
                     groupId = expense.groupId,
@@ -790,6 +854,7 @@ class CategoriesViewModel(application: Application) : AndroidViewModel(applicati
             AutoSyncController.triggerDebouncedSync()
         }
     }
+
 
     fun addCategory(name: String, icon: String?, color: String?) {
         viewModelScope.launch {
